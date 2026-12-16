@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Folder bundler</title>
-<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word and Excel files, skips binaries, shows the folder tree and what was skipped, and lets you download the combined .txt. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
+<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel and PowerPoint files and notebooks, skips binaries, shows the folder tree and what was skipped, and lets you download the combined .txt. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -81,7 +81,7 @@ ul.skipped span{color:var(--muted)}
 <body>
 <main>
   <h1>Folder bundler</h1>
-  <p class="lede">Packs a whole folder into one .txt file you can attach to an LLM chat. It follows .gitignore rules, pulls text from PDF, Word and Excel files, and skips binaries. Everything runs in your browser; your files aren’t uploaded anywhere.</p>
+  <p class="lede">Packs a whole folder into one .txt file you can attach to an LLM chat. It follows .gitignore rules, pulls text from PDF, Word, Excel and PowerPoint files and Jupyter notebooks, and skips binaries. Everything runs in your browser; your files aren’t uploaded anywhere.</p>
 
   <section class="drop" id="drop" aria-labelledby="dropTitle">
     <p class="drop-title" id="dropTitle">Drop a folder here</p>
@@ -289,101 +289,465 @@ function isIgnored(targetRel, isDir, parentDir){
   return ignored;
 }
 
-/* ---------- Extractors ---------- */
+/* ---------- Extractors ----------
+   Each document extractor returns the text it found ("" when there is none)
+   and throws when the file can't be opened. */
+const W_SEP = " / ";   // joins lines that share one table or spreadsheet cell
+
+const kids = (el, name) => el ? [...el.children].filter(n => n.localName === name) : [];
+const kid = (el, name) => kids(el, name)[0] || null;
+function attr(el, name){
+  if (!el) return null;
+  for (const a of el.attributes) if (a.localName === name) return a.value;
+  return null;
+}
+function findFirst(root, name){
+  for (const n of root.getElementsByTagName("*")) if (n.localName === name) return n;
+  return null;
+}
+async function openZip(file){
+  await loadScript(LIBS.jszip);
+  return window.JSZip.loadAsync(await file.arrayBuffer());
+}
+async function zipXml(zip, path){
+  const f = zip.file(path);
+  if (!f) return null;
+  return new DOMParser().parseFromString(await f.async("string"), "application/xml");
+}
+function relsMap(xml){
+  const m = {};
+  if (!xml) return m;
+  for (const r of xml.documentElement.children) {
+    if (r.localName === "Relationship" && r.getAttribute("TargetMode") !== "External") {
+      m[r.getAttribute("Id")] = { target: r.getAttribute("Target") || "", type: r.getAttribute("Type") || "" };
+    }
+  }
+  return m;
+}
+function resolvePath(baseDir, target){
+  if (target.startsWith("/")) return target.slice(1);
+  const parts = baseDir ? baseDir.split("/") : [];
+  for (const seg of target.split("/")) {
+    if (seg === "..") parts.pop();
+    else if (seg && seg !== ".") parts.push(seg);
+  }
+  return parts.join("/");
+}
+const relsPathFor = path => {
+  const i = path.lastIndexOf("/");
+  return path.slice(0, i + 1) + "_rels/" + path.slice(i + 1) + ".rels";
+};
+
+/* ----- PDF ----- */
 async function extractPdf(file){
+  await loadScript(LIBS.pdfWorker);   // runs pdf.js in the page instead of a separate worker
+  await loadScript(LIBS.pdf);
+  const pdfjs = window.pdfjsLib;
+  pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  const pages = [];
   try {
-    await loadScript(LIBS.pdfWorker);   // runs pdf.js in the page instead of a separate worker
-    await loadScript(LIBS.pdf);
-    const pdfjs = window.pdfjsLib;
-    pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
-    const pages = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
       let t = "";
       for (const it of tc.items) t += (it.str || "") + (it.hasEOL ? "\n" : "");
       pages.push(t);
     }
-    doc.destroy();
-    const text = pages.map(pyStrip).filter(Boolean).join("\n\n");
-    return text || null;
-  } catch { return null; }
+  } finally { doc.destroy(); }
+  return pages.map(pyStrip).filter(Boolean).join("\n\n");
 }
 
-function docxRunText(el){
-  let out = "";
-  for (const n of el.getElementsByTagName("*")) {
-    switch (n.localName) {
-      case "t": out += n.textContent; break;
-      case "tab": if (n.parentNode && n.parentNode.localName === "r") out += "\t"; break;
-      case "br": case "cr": out += "\n"; break;
-      case "noBreakHyphen": out += "-"; break;
+/* ----- Word ----- */
+function toRoman(n){
+  const map = [[1000,"m"],[900,"cm"],[500,"d"],[400,"cd"],[100,"c"],[90,"xc"],[50,"l"],[40,"xl"],[10,"x"],[9,"ix"],[5,"v"],[4,"iv"],[1,"i"]];
+  let s = "";
+  for (const [v, r] of map) while (n >= v) { s += r; n -= v; }
+  return s;
+}
+function toLetters(n){
+  let s = "";
+  while (n > 0) { n--; s = String.fromCharCode(97 + (n % 26)) + s; n = Math.floor(n / 26); }
+  return s;
+}
+function fmtListNumber(n, fmt){
+  switch (fmt) {
+    case "lowerLetter": return toLetters(n);
+    case "upperLetter": return toLetters(n).toUpperCase();
+    case "lowerRoman": return toRoman(n);
+    case "upperRoman": return toRoman(n).toUpperCase();
+    case "decimalZero": return String(n).padStart(2, "0");
+    default: return String(n);
+  }
+}
+function docxContext(styles, numbering){
+  const styleInfo = {};
+  if (styles) for (const s of styles.documentElement.children) {
+    if (s.localName !== "style") continue;
+    const name = (attr(kid(s, "name"), "val") || "").toLowerCase();
+    const numPr = kid(kid(s, "pPr"), "numPr");
+    const m = name.match(/^heading ([1-6])$/);
+    styleInfo[attr(s, "styleId")] = {
+      heading: m ? +m[1] : (name === "title" ? 1 : 0),
+      numId: numPr ? attr(kid(numPr, "numId"), "val") : null,
+      ilvl: numPr ? attr(kid(numPr, "ilvl"), "val") : null,
+      basedOn: attr(kid(s, "basedOn"), "val")
+    };
+  }
+  const abstract = {}, nums = {};
+  if (numbering) for (const n of numbering.documentElement.children) {
+    if (n.localName === "abstractNum") {
+      const levels = {};
+      for (const l of kids(n, "lvl")) {
+        levels[attr(l, "ilvl")] = {
+          fmt: attr(kid(l, "numFmt"), "val") || "decimal",
+          text: attr(kid(l, "lvlText"), "val") ?? "",
+          start: +(attr(kid(l, "start"), "val") ?? 1)
+        };
+      }
+      abstract[attr(n, "abstractNumId")] = levels;
+    } else if (n.localName === "num") {
+      nums[attr(n, "numId")] = attr(kid(n, "abstractNumId"), "val");
     }
+  }
+  return { styleInfo, abstract, nums, counters: new Map() };
+}
+function paragraphPrefix(p, ctx){
+  const pPr = kid(p, "pPr");
+  const styleId = attr(kid(pPr, "pStyle"), "val");
+  const style = styleId ? ctx.styleInfo[styleId] : null;
+  let prefix = style && style.heading ? "#".repeat(style.heading) + " " : "";
+
+  let numId = null, ilvl = null;
+  const numPr = kid(pPr, "numPr");
+  if (numPr) { numId = attr(kid(numPr, "numId"), "val"); ilvl = attr(kid(numPr, "ilvl"), "val"); }
+  for (let s = style, hops = 0; numId == null && s && hops < 10; s = ctx.styleInfo[s.basedOn], hops++) {
+    if (s.numId != null) { numId = s.numId; if (ilvl == null) ilvl = s.ilvl; }
+  }
+  if (numId == null || numId === "0") return prefix;
+
+  const lvl = +(ilvl || 0);
+  const indent = "  ".repeat(lvl);
+  const levels = ctx.abstract[ctx.nums[numId]];
+  if (!levels) return prefix + indent + "- ";
+  const def = levels[lvl] || { fmt: "bullet", text: "", start: 1 };
+  let counts = ctx.counters.get(numId);
+  if (!counts) { counts = []; ctx.counters.set(numId, counts); }
+  counts[lvl] = (counts[lvl] ?? def.start - 1) + 1;
+  counts.length = lvl + 1;   // a new item restarts the levels below it
+  if (def.fmt === "bullet" || def.fmt === "none") return prefix + indent + "- ";
+  const label = def.text.replace(/%(\d)/g, (_, d) => {
+    const i = +d - 1, l = levels[i] || { fmt: "decimal", start: 1 };
+    return fmtListNumber(counts[i] ?? l.start, l.fmt);
+  });
+  return prefix + indent + (label ? label + " " : "- ");
+}
+function wordInline(node, ctx, extra){
+  let s = "";
+  for (const n of node.children) {
+    switch (n.localName) {
+      case "t": s += n.textContent; break;
+      case "tab": if (n.parentNode.localName === "r") s += "\t"; break;
+      case "ptab": s += "\t"; break;
+      case "br": case "cr": s += "\n"; break;
+      case "noBreakHyphen": s += "-"; break;
+      case "footnoteReference": s += `[^${attr(n, "id")}]`; break;
+      case "endnoteReference": s += `[^e${attr(n, "id")}]`; break;
+      case "txbxContent": renderWordBlocks(n, ctx, extra); break;   // text boxes become their own lines
+      case "pPr": case "rPr": case "del": case "delText": case "instrText": case "Fallback": break;
+      default: s += wordInline(n, ctx, extra);
+    }
+  }
+  return s;
+}
+function tableRows(tbl){
+  const rows = [];
+  for (const n of tbl.children) {
+    if (n.localName === "tr") rows.push(n);
+    else if (n.localName === "sdt" || n.localName === "customXml") rows.push(...tableRows(kid(n, "sdtContent") || n));
+  }
+  return rows;
+}
+function rowCells(tr){
+  const cells = [];
+  for (const n of tr.children) {
+    if (n.localName === "tc") cells.push(n);
+    else if (n.localName === "sdt" || n.localName === "customXml") cells.push(...rowCells(kid(n, "sdtContent") || n));
+  }
+  return cells;
+}
+function renderWordBlocks(container, ctx, out){
+  for (const n of container.children) {
+    switch (n.localName) {
+      case "p": {
+        const prefix = paragraphPrefix(n, ctx);
+        const extra = [];
+        const t = wordInline(n, ctx, extra);
+        if (pyStrip(t)) out.push(prefix + t);
+        out.push(...extra);
+        break;
+      }
+      case "tbl": {
+        out.push("");
+        for (const tr of tableRows(n)) {
+          const cells = rowCells(tr).map(tc => {
+            const lines = [];
+            renderWordBlocks(tc, ctx, lines);
+            return lines.map(pyStrip).filter(Boolean).join(W_SEP).replace(/\n/g, W_SEP);
+          });
+          const row = cells.join(" | ");
+          if (row.replace(/^[ |]+|[ |]+$/g, "")) out.push(row);
+        }
+        out.push("");
+        break;
+      }
+      case "sdt": renderWordBlocks(kid(n, "sdtContent") || n, ctx, out); break;
+      case "customXml": case "ins": case "smartTag": renderWordBlocks(n, ctx, out); break;
+      case "AlternateContent": { const c = kid(n, "Choice") || kid(n, "Fallback"); if (c) renderWordBlocks(c, ctx, out); break; }
+    }
+  }
+}
+const tidyLines = lines => lines.join("\n").replace(/\n{3,}/g, "\n\n");
+
+async function extractDocx(file){
+  const zip = await openZip(file);
+  const doc = await zipXml(zip, "word/document.xml");
+  const body = doc && findFirst(doc, "body");
+  if (!body) throw new Error("Not a Word document");
+  const ctx = docxContext(await zipXml(zip, "word/styles.xml"), await zipXml(zip, "word/numbering.xml"));
+
+  // Headers and footers (each distinct one once)
+  const headers = [], footers = [];
+  const rels = relsMap(await zipXml(zip, "word/_rels/document.xml.rels"));
+  for (const r of Object.values(rels)) {
+    const isHeader = /\/header$/.test(r.type), isFooter = /\/footer$/.test(r.type);
+    if (!isHeader && !isFooter) continue;
+    const x = await zipXml(zip, resolvePath("word", r.target));
+    if (!x) continue;
+    const lines = [];
+    renderWordBlocks(x.documentElement, { ...ctx, counters: new Map() }, lines);
+    const t = pyStrip(tidyLines(lines));
+    const list = isHeader ? headers : footers;
+    if (t && !list.includes(t)) list.push(t);
+  }
+
+  const bodyLines = [];
+  renderWordBlocks(body, ctx, bodyLines);
+
+  async function notes(path, tag, idPrefix){
+    const x = await zipXml(zip, path);
+    if (!x) return [];
+    const lines = [];
+    for (const n of x.documentElement.children) {
+      if (n.localName !== tag) continue;
+      const type = attr(n, "type");
+      if (type && type !== "normal") continue;   // skip separator marks
+      const l = [];
+      renderWordBlocks(n, ctx, l);
+      const t = pyStrip(l.map(pyStrip).filter(Boolean).join(" "));
+      if (t) lines.push(`[^${idPrefix}${attr(n, "id")}] ${t}`);
+    }
+    return lines;
+  }
+  const footnotes = await notes("word/footnotes.xml", "footnote", "");
+  const endnotes = await notes("word/endnotes.xml", "endnote", "e");
+
+  const comments = [];
+  const cx = await zipXml(zip, "word/comments.xml");
+  if (cx) for (const c of kids(cx.documentElement, "comment")) {
+    const l = [];
+    renderWordBlocks(c, ctx, l);
+    const t = pyStrip(l.map(pyStrip).filter(Boolean).join(" "));
+    if (t) comments.push(`- ${attr(c, "author") || "Comment"}: ${t}`);
+  }
+
+  const parts = [];
+  if (headers.length) parts.push("[Header]\n" + headers.join("\n"));
+  parts.push(pyStrip(tidyLines(bodyLines)));
+  if (footers.length) parts.push("[Footer]\n" + footers.join("\n"));
+  if (footnotes.length) parts.push("[Footnotes]\n" + footnotes.join("\n"));
+  if (endnotes.length) parts.push("[Endnotes]\n" + endnotes.join("\n"));
+  if (comments.length) parts.push("[Comments]\n" + comments.join("\n"));
+  // Headers/footers alone (logos, page numbers) don't count as document text
+  return pyStrip(bodyLines.join("")) || footnotes.length || comments.length ? parts.filter(Boolean).join("\n\n") : "";
+}
+
+/* ----- PowerPoint ----- */
+const DML = "drawingml";
+function drawingParagraph(p){
+  let s = "";
+  for (const n of p.children) {
+    switch (n.localName) {
+      case "r": case "fld": { const t = kid(n, "t"); if (t) s += t.textContent; break; }
+      case "br": s += "\n"; break;
+    }
+  }
+  return s;
+}
+function drawingText(node, out){
+  for (const n of node.children) {
+    const ln = n.localName;
+    if (ln === "Fallback") continue;
+    if (ln === "p" && (n.namespaceURI || "").includes(DML)) {
+      const t = drawingParagraph(n);
+      if (pyStrip(t)) out.push(t);
+    } else if (ln === "tbl" && (n.namespaceURI || "").includes(DML)) {
+      for (const tr of kids(n, "tr")) {
+        const cells = kids(tr, "tc").map(tc => {
+          const l = [];
+          drawingText(tc, l);
+          return l.map(pyStrip).filter(Boolean).join(W_SEP).replace(/\n/g, W_SEP);
+        });
+        const row = cells.join(" | ");
+        if (row.replace(/^[ |]+|[ |]+$/g, "")) out.push(row);
+      }
+    } else drawingText(n, out);
   }
   return out;
 }
-async function extractDocx(file){
-  try {
-    await loadScript(LIBS.jszip);
-    const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
-    const entry = zip.file("word/document.xml");
-    if (!entry) return null;
-    const xml = new DOMParser().parseFromString(await entry.async("string"), "application/xml");
-    const body = [...xml.getElementsByTagName("*")].find(n => n.localName === "body");
-    if (!body) return null;
-    const paras = [], tables = [];
-    for (const child of body.children) {
-      if (child.localName === "p") paras.push(child);
-      else if (child.localName === "tbl") tables.push(child);
-    }
-    const parts = [];
-    for (const p of paras) { const t = docxRunText(p); if (pyStrip(t)) parts.push(t); }
-    for (const tbl of tables) {
-      for (const tr of [...tbl.children].filter(n => n.localName === "tr")) {
-        const cells = [...tr.children].filter(n => n.localName === "tc").map(tc =>
-          pyStrip([...tc.children].filter(n => n.localName === "p").map(docxRunText).join("\n")));
-        const rowText = cells.join(" | ");
-        if (rowText.replace(/^[ |]+|[ |]+$/g, "")) parts.push(rowText);
+async function extractPptx(file){
+  const zip = await openZip(file);
+  const pres = await zipXml(zip, "ppt/presentation.xml");
+  if (!pres) throw new Error("Not a PowerPoint file");
+  const rels = relsMap(await zipXml(zip, "ppt/_rels/presentation.xml.rels"));
+  const list = findFirst(pres, "sldIdLst");
+  const slidePaths = list ? [...list.children].map(s => {
+    const rid = [...s.attributes].find(a => a.localName === "id" && (a.namespaceURI || "").includes("relationships"));
+    return rid && rels[rid.value] ? resolvePath("ppt", rels[rid.value].target) : null;
+  }).filter(Boolean) : [];
+
+  const blocks = [];
+  let anyText = false;
+  for (let i = 0; i < slidePaths.length; i++) {
+    const path = slidePaths[i];
+    const x = await zipXml(zip, path);
+    if (!x) continue;
+    const hidden = x.documentElement.getAttribute("show") === "0";
+    const lines = drawingText(findFirst(x, "spTree") || x.documentElement, []);
+    const dir = path.slice(0, path.lastIndexOf("/"));
+    const notes = [];
+    for (const r of Object.values(relsMap(await zipXml(zip, relsPathFor(path))))) {
+      if (/\/diagramData$/.test(r.type)) {   // SmartArt text
+        const d = await zipXml(zip, resolvePath(dir, r.target));
+        if (d) drawingText(d.documentElement, lines);
+      } else if (/\/notesSlide$/.test(r.type)) {
+        const nx = await zipXml(zip, resolvePath(dir, r.target));
+        if (nx) for (const sp of nx.getElementsByTagName("*")) {
+          if (sp.localName !== "sp") continue;
+          const ph = findFirst(sp, "ph");
+          if (ph && ph.getAttribute("type") === "body") drawingText(sp, notes);
+        }
       }
     }
-    const text = pyStrip(parts.join("\n"));
-    return text || null;
-  } catch { return null; }
-}
-
-function cellToPy(v){
-  if (v === null || v === undefined) return "";
-  if (v instanceof Date) {
-    const p = (x, w = 2) => String(x).padStart(w, "0");
-    return `${v.getFullYear()}-${p(v.getMonth()+1)}-${p(v.getDate())} ${p(v.getHours())}:${p(v.getMinutes())}:${p(v.getSeconds())}`;
+    if (lines.length || notes.length) anyText = true;
+    let block = `[Slide ${i + 1}${hidden ? " (hidden)" : ""}]`;
+    if (lines.length) block += "\n" + lines.join("\n");
+    if (notes.length) block += "\n[Speaker notes]\n" + notes.join("\n");
+    blocks.push(block);
   }
-  if (typeof v === "boolean") return v ? "True" : "False";
-  return String(v);
-}
-async function extractXlsx(file){
-  try {
-    await loadScript(LIBS.xlsx);
-    const XLSX = window.XLSX;
-    const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", cellDates: true });
-    const sheets = [];
-    for (const name of wb.SheetNames) {
-      const ws = wb.Sheets[name];
-      if (!ws || !ws["!ref"]) continue;
-      const range = XLSX.utils.decode_range(ws["!ref"]);
-      range.s.r = 0; range.s.c = 0;   // openpyxl iterates from A1
-      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true, range });
-      const lines = [`[Sheet: ${name}]`];
-      for (const row of rows) {
-        if (row.some(v => v !== null && v !== undefined)) lines.push(row.map(cellToPy).join("\t"));
-      }
-      if (lines.length > 1) sheets.push(lines.join("\n"));
-    }
-    const text = pyStrip(sheets.join("\n\n"));
-    return text || null;
-  } catch { return null; }
+  return anyText ? blocks.join("\n\n") : "";
 }
 
-const SPECIAL_EXTRACTORS = { ".pdf": extractPdf, ".docx": extractDocx, ".xlsx": extractXlsx };
+/* ----- Spreadsheets (.xlsx, .xlsm, .xlsb, .xls, .ods) ----- */
+function fmtDateValue(d){
+  const p = x => String(x).padStart(2, "0");
+  const date = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  const hasTime = d.getHours() || d.getMinutes() || d.getSeconds();
+  return hasTime ? `${date} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` : date;
+}
+function sheetCellText(cell){
+  if (!cell) return "";
+  let s;
+  if (cell.v === undefined || cell.v === null || cell.t === "z") s = cell.f ? "=" + cell.f : "";   // formula with no saved result
+  else if (cell.t === "e") s = cell.w || "#ERROR";
+  else if (cell.v instanceof Date) s = fmtDateValue(cell.v);
+  else if (cell.t === "b") s = cell.v ? "TRUE" : "FALSE";
+  else if (cell.t === "n") s = (cell.z && cell.z !== "General" && cell.w) ? cell.w.trim() : String(cell.v);   // keep %, $, separators
+  else s = String(cell.v);
+  return s.replace(/\r\n|\r|\n/g, W_SEP).replace(/\t/g, " ");
+}
+async function extractSheet(file){
+  await loadScript(LIBS.xlsx);
+  const XLSX = window.XLSX;
+  const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", cellDates: true, cellNF: true, cellFormula: true, sheetStubs: true });
+  const meta = (wb.Workbook && wb.Workbook.Sheets) || [];
+  const sheets = [];
+  wb.SheetNames.forEach((name, idx) => {
+    const ws = wb.Sheets[name];
+    if (!ws) return;
+    const rows = new Map();
+    for (const key in ws) {   // only cells that exist, so huge formatted ranges stay fast
+      if (key[0] === "!") continue;
+      const v = sheetCellText(ws[key]);
+      if (!v) continue;
+      const { r, c } = XLSX.utils.decode_cell(key);
+      if (!rows.has(r)) rows.set(r, []);
+      rows.get(r).push([c, v]);
+    }
+    if (!rows.size) return;
+    const hidden = meta[idx] && meta[idx].Hidden ? " (hidden)" : "";
+    const lines = [`[Sheet: ${name}${hidden}]`];
+    for (const r of [...rows.keys()].sort((a, b) => a - b)) {
+      const arr = [];
+      for (const [c, v] of rows.get(r).sort((a, b) => a[0] - b[0])) { while (arr.length < c) arr.push(""); arr[c] = v; }
+      lines.push(arr.join("\t"));
+    }
+    sheets.push(lines.join("\n"));
+  });
+  return sheets.join("\n\n");
+}
+
+/* ----- Jupyter notebooks ----- */
+async function extractIpynb(file){
+  let nb;
+  try { nb = JSON.parse(new TextDecoder("utf-8").decode(await file.arrayBuffer())); } catch { return null; }
+  if (!nb || !Array.isArray(nb.cells)) return null;   // not a notebook: treat as plain text
+  const lang = (nb.metadata && ((nb.metadata.kernelspec && nb.metadata.kernelspec.language) ||
+    (nb.metadata.language_info && nb.metadata.language_info.name))) || "";
+  const src = s => (Array.isArray(s) ? s.join("") : (s || ""));
+  const noAnsi = s => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+  const MAX_OUTPUT = 5000;
+  const parts = [];
+  for (const cell of nb.cells) {
+    const code = src(cell.source).replace(/\s+$/, "");
+    if (cell.cell_type === "markdown" || cell.cell_type === "raw") { if (code) parts.push(code); continue; }
+    if (cell.cell_type !== "code") continue;
+    let block = "```" + lang + "\n" + code + "\n```";
+    const outs = [];
+    for (const o of cell.outputs || []) {
+      if (o.output_type === "stream") outs.push(noAnsi(src(o.text)));
+      else if (o.output_type === "error") outs.push(`${o.ename}: ${noAnsi(o.evalue || "")}`);
+      else if (o.data) {
+        const images = Object.keys(o.data).filter(k => k.startsWith("image/"));
+        if (images.length) outs.push("[image output omitted]");
+        else if (o.data["text/plain"]) outs.push(src(o.data["text/plain"]));
+        else if (o.data["text/markdown"]) outs.push(src(o.data["text/markdown"]));
+      }
+    }
+    let ot = pyStrip(outs.join("\n"));
+    if (ot.length > MAX_OUTPUT) ot = ot.slice(0, MAX_OUTPUT) + `\n[output truncated, ${(ot.length - MAX_OUTPUT).toLocaleString()} more characters]`;
+    if (ot) block += "\nOutput:\n" + ot;
+    parts.push(block);
+  }
+  return parts.join("\n\n");
+}
+
+const SPECIAL_EXTRACTORS = {
+  ".pdf": extractPdf,
+  ".docx": extractDocx, ".docm": extractDocx,
+  ".pptx": extractPptx, ".pptm": extractPptx,
+  ".xlsx": extractSheet, ".xlsm": extractSheet, ".xlsb": extractSheet, ".xls": extractSheet, ".ods": extractSheet
+};
+// Formats with no reader here; dumping their raw bytes would only add junk
+const UNSUPPORTED_FORMATS = {
+  ".doc": "Old Word format; save it as .docx to include it",
+  ".ppt": "Old PowerPoint format; save it as .pptx to include it",
+  ".odt": "OpenDocument text; save it as .docx to include it",
+  ".odp": "OpenDocument slides; save it as .pptx to include it",
+  ".pages": "Pages file; export it as .docx or PDF to include it",
+  ".key": "Keynote file; export it as .pptx or PDF to include it",
+  ".numbers": "Numbers file; export it as .xlsx to include it",
+  ".epub": "Ebook format isn’t supported"
+};
 
 function looksMostlyText(raw){
   if (!raw.length) return false;
@@ -439,9 +803,29 @@ function decodeAscii(raw, a, b){
 async function extractFileContent(entry, maxBytes){
   const ext = pySuffix(entry.name);
   if (DEFAULT_SKIP_EXTENSIONS.has(ext)) return { content: null, reason: `Skipped file type (${ext})` };
-  if (SPECIAL_EXTRACTORS[ext]) {
-    const t = await SPECIAL_EXTRACTORS[ext](entry.file);
-    if (t) return { content: t };
+  if (UNSUPPORTED_FORMATS[ext]) return { content: null, reason: UNSUPPORTED_FORMATS[ext] };
+
+  if (ext === ".ipynb" && entry.file.size <= maxBytes) {
+    try {
+      const t = await extractIpynb(entry.file);
+      if (t !== null) return pyStrip(t) ? { content: pyStrip(t) } : { content: null, reason: "Empty notebook" };
+    } catch { /* fall through to plain text */ }
+  }
+
+  const extractor = SPECIAL_EXTRACTORS[ext];
+  if (extractor) {
+    if (entry.file.size === 0) return { content: null, reason: "Empty file" };
+    if (entry.file.size > maxBytes) return { content: null, reason: `Larger than ${pyFloat(maxBytes / 1048576)} MB` };
+    try {
+      const text = pyStrip(await extractor(entry.file));
+      if (text) return { content: text };
+      return { content: null, reason: ext === ".pdf" ? "No text layer (scanned or image-only PDF)" : "No text found" };
+    } catch (err) {
+      const msg = String(err && ((err.name || "") + " " + (err.message || err)));
+      if (/password|encrypt/i.test(msg)) return { content: null, reason: "Password-protected" };
+      if (/Failed to load https?:/.test(msg)) return { content: null, reason: "Couldn’t load the reader for this file type; check your connection" };
+      return { content: null, reason: `Couldn’t open it (damaged, or not really a ${ext} file)` };
+    }
   }
   return extractPlainOrFallback(entry, maxBytes);
 }

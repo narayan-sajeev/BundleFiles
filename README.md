@@ -2,7 +2,7 @@
 
 **Use it here: [narayan-sajeev.github.io/BundleFiles](https://narayan-sajeev.github.io/BundleFiles/)**
 
-Packs a whole folder (including nested subfolders) into one `.txt` file you can attach to an LLM chat. It respects `.gitignore` rules, extracts readable content across multiple file formats, and records the folder tree at the top of the bundle.
+Packs a whole folder (including nested subfolders) into one `.txt` file you can attach to an LLM chat. It respects `.gitignore` rules, extracts text from documents, slides, spreadsheets, and notebooks, and records the folder tree at the top of the bundle.
 
 ## Why This Exists
 
@@ -33,11 +33,23 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
 
 1. **`.gitignore` matching**: loads `.gitignore` rules from the root and nested subdirectories (including `!` negations, anchored `/` patterns, and directory-only `/` suffixes), filtering matched files and folders from both the directory tree and content extraction. `.git`, `node_modules`, `.venv`, `venv`, `env`, `__pycache__`, `.idea`, `.vscode`, `.hg`, and `.svn` are always skipped.
 2. **Directory structure**: writes a visual tree of included folders and files near the top of the bundle, and wraps each file's text in `===== FILE START: <path> =====` and `===== FILE END: <path> =====` markers.
-3. **Multi-format extraction**: pulls text from `.pdf`, `.docx`, and `.xlsx` files (using [pdf.js](https://mozilla.github.io/pdf.js/), [JSZip](https://stuk.github.io/jszip/), and [SheetJS](https://sheetjs.com/), loaded only when needed), decodes text-like files as UTF-8 with a Windows-1252 fallback, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files.
+3. **Documents and data files**: pulls the text out of formats that aren't plain text (using [pdf.js](https://mozilla.github.io/pdf.js/), [JSZip](https://stuk.github.io/jszip/), and [SheetJS](https://sheetjs.com/), loaded only when needed):
+
+   | Format | What's included |
+   | --- | --- |
+   | PDF (`.pdf`) | Text of every page |
+   | Word (`.docx`, `.docm`) | Text in document order with headings as `#`, numbered and bulleted lists, tables as `a \| b \| c` rows, text boxes, headers, footers, footnotes, endnotes, and comments |
+   | PowerPoint (`.pptx`, `.pptm`) | Each slide's text in order, including tables and SmartArt, plus speaker notes; hidden slides are labeled |
+   | Spreadsheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`) | Every sheet as tab-separated rows, with values shown as formatted (`12.5%`, `$1,200`), dates as `YYYY-MM-DD`, and the formula itself when a cell has no saved result |
+   | Jupyter notebooks (`.ipynb`) | Markdown cells, code cells, and text output; image output is omitted and long output is shortened |
+
+4. **Everything else**: decodes text-like files as UTF-8 with a Windows-1252 fallback, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files. Every skipped file is listed on the page with the reason.
 
 ## Limitations
 
 - Browsers don't expose a folder's absolute path, so the bundle header shows only the folder name.
 - Empty folders aren't visible when using **Choose folder** (they are with drag-and-drop).
-- Not every proprietary, encrypted, scanned-image PDF, media, or archive format can be parsed cleanly into text; unreadable files are skipped.
+- Scanned or image-only PDFs have no text to extract (there's no OCR), and password-protected files can't be opened; both are skipped.
+- Old and non-Microsoft office formats (`.doc`, `.ppt`, `.odt`, `.odp`, `.pages`, `.key`, `.numbers`) are skipped; save them as `.docx`, `.pptx`, `.xlsx`, or PDF to include them.
+- Charts and images inside documents aren't described, only their text.
 - Combining many files into one bundle bypasses file-count limits, not LLM context-window limits, upload size caps, or prompt noise when irrelevant files are included.
