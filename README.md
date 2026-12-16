@@ -1,6 +1,8 @@
 # Folder Context Bundler
 
-A single-page web app that walks a folder (including nested subfolders), respects `.gitignore` rules, extracts readable content across multiple file formats, records the folder tree, and lets you download everything as one consolidated `.txt` file for LLM uploads.
+**Use it here: [narayan-sajeev.github.io/BundleFiles](https://narayan-sajeev.github.io/BundleFiles/)**
+
+Packs a whole folder (including nested subfolders) into one `.txt` file you can attach to an LLM chat. It respects `.gitignore` rules, extracts readable content across multiple file formats, and records the folder tree at the top of the bundle.
 
 ## Why This Exists
 
@@ -8,12 +10,12 @@ Many LLM interfaces cap how many files you can attach in a single turn. The bund
 
 ## Usage
 
-1. Open `index.html` in a browser (double-click it, or serve the folder with any static host such as GitHub Pages).
+1. Open the [site](https://narayan-sajeev.github.io/BundleFiles/).
 2. Drag a folder onto the page, or click **Choose folder**.
 3. Review the folder tree, the skipped files, and the preview.
 4. Click **Download** to save the bundle.
 
-Everything runs locally in your browser. Files are never uploaded.
+Everything runs in your browser. Your files are never uploaded; the page only loads its code and fonts from the web.
 
 ### Settings
 
@@ -23,16 +25,15 @@ Everything runs locally in your browser. Files are never uploaded.
 
 Changing a setting rebuilds the bundle immediately.
 
-## Requirements
+## Browser Support
 
-- A modern browser. Chrome, Edge, Firefox, and Safari all support folder selection; drag-and-drop of folders works in Chrome, Edge, and Firefox.
-- An internet connection the first time a PDF, `.docx`, or `.xlsx` file is processed, since the page loads [pdf.js](https://mozilla.github.io/pdf.js/), [JSZip](https://stuk.github.io/jszip/), and [SheetJS](https://sheetjs.com/) from cdnjs on demand. Plain-text bundling works offline.
+Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a folder onto the page works in Chrome, Edge, and Firefox.
 
 ## How It Works
 
 1. **`.gitignore` matching**: loads `.gitignore` rules from the root and nested subdirectories (including `!` negations, anchored `/` patterns, and directory-only `/` suffixes), filtering matched files and folders from both the directory tree and content extraction. `.git`, `node_modules`, `.venv`, `venv`, `env`, `__pycache__`, `.idea`, `.vscode`, `.hg`, and `.svn` are always skipped.
 2. **Directory structure**: writes a visual tree of included folders and files near the top of the bundle, and wraps each file's text in `===== FILE START: <path> =====` and `===== FILE END: <path> =====` markers.
-3. **Multi-format extraction**: uses dedicated extractors for `.pdf`, `.docx`, and `.xlsx`, decodes text-like files as UTF-8 with a Windows-1252 fallback, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files.
+3. **Multi-format extraction**: pulls text from `.pdf`, `.docx`, and `.xlsx` files (using [pdf.js](https://mozilla.github.io/pdf.js/), [JSZip](https://stuk.github.io/jszip/), and [SheetJS](https://sheetjs.com/), loaded only when needed), decodes text-like files as UTF-8 with a Windows-1252 fallback, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files.
 
 ## Limitations
 
