@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Folder bundler</title>
+<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word and Excel files, skips binaries, shows the folder tree and what was skipped, and lets you download the combined .txt. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#F2F3EF; --surface:#FFFFFF; --ink:#1C2228; --muted:#5B646D; --line:#CDD2CE;
+  --accent:#2846B8; --accent-ink:#FFFFFF; --accent-soft:#E3E8FA; --warn:#8A5200;
+  color-scheme:light;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#15181C; --surface:#1D2126; --ink:#E5E7E2; --muted:#9BA3AA; --line:#30363D;
+    --accent:#93A6FF; --accent-ink:#0E1330; --accent-soft:#232A47; --warn:#E3A857;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#15181C; --surface:#1D2126; --ink:#E5E7E2; --muted:#9BA3AA; --line:#30363D;
+  --accent:#93A6FF; --accent-ink:#0E1330; --accent-soft:#232A47; --warn:#E3A857;
+  color-scheme:dark;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font-family:"Archivo",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:16px;line-height:1.5}
+main{max-width:780px;margin:0 auto;padding:44px 20px 72px}
+h1{font-size:clamp(2.25rem,7vw,3.5rem);font-stretch:68%;font-weight:800;letter-spacing:-.01em;line-height:.95;margin:0 0 14px}
+.lede{color:var(--muted);max-width:62ch;margin:0 0 28px}
+.drop{border:2px dashed var(--ink);border-radius:6px;padding:36px 28px;background:var(--surface);
+  display:flex;flex-direction:column;gap:14px;align-items:flex-start}
+.drop.over{background:var(--accent-soft);border-color:var(--accent);border-style:solid}
+.drop-title{font-size:clamp(1.75rem,6vw,2.75rem);font-stretch:62%;font-weight:700;line-height:1;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn{font:inherit;font-weight:600;padding:10px 18px;border-radius:4px;border:2px solid var(--ink);
+  background:var(--ink);color:var(--paper);cursor:pointer}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.secondary{background:transparent;color:var(--ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.hint{color:var(--muted);font-size:.875rem;margin:0}
+.status{min-height:1.5em;margin:14px 0 0;font-size:.9375rem}
+.status.err{color:var(--warn)}
+details.settings{margin-top:18px}
+summary{cursor:pointer;font-weight:600;width:max-content;max-width:100%}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:12px}
+.fields label{display:flex;flex-direction:column;gap:4px;font-size:.875rem;color:var(--muted)}
+.fields input{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:8px 10px}
+#result{margin-top:44px;border-top:2px solid var(--ink);padding-top:22px}
+#result[hidden]{display:none}
+.result-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px}
+h2{font-size:clamp(1.6rem,5vw,2.25rem);font-stretch:65%;font-weight:700;line-height:1;margin:0;word-break:break-word}
+.stats{display:flex;flex-wrap:wrap;gap:28px;margin:18px 0 26px;padding:0}
+.stats div{display:flex;flex-direction:column}
+.stats dt{font-size:.8125rem;color:var(--muted)}
+.stats dd{margin:0;font-size:1.5rem;font-weight:700;font-stretch:80%;font-variant-numeric:tabular-nums}
+h3{font-size:1rem;margin:28px 0 10px}
+.scroll{overflow:auto;max-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:4px}
+pre{margin:0;padding:14px 16px;font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:.8125rem;line-height:1.55;white-space:pre;color:var(--ink)}
+details.block{margin-top:22px}
+details.block > summary{font-size:1rem}
+details.block > div,details.block > p{margin-top:10px}
+ul.skipped{list-style:none;margin:0;padding:6px 0}
+ul.skipped li{display:flex;flex-wrap:wrap;gap:4px 14px;padding:6px 16px;border-bottom:1px solid var(--line);font-size:.875rem}
+ul.skipped li:last-child{border-bottom:0}
+ul.skipped code{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:.8125rem;word-break:break-all}
+ul.skipped span{color:var(--muted)}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>Folder bundler</h1>
+  <p class="lede">Packs a whole folder into one .txt file you can attach to an LLM chat. It follows .gitignore rules, pulls text from PDF, Word and Excel files, and skips binaries. Everything runs in your browser; your files aren’t uploaded anywhere.</p>
+
+  <section class="drop" id="drop" aria-labelledby="dropTitle">
+    <p class="drop-title" id="dropTitle">Drop a folder here</p>
+    <div class="row">
+      <button class="btn" id="pickBtn" type="button">Choose folder</button>
+      <p class="hint">Subfolders are included. Your browser may ask you to confirm access to the folder.</p>
+    </div>
+    <input type="file" id="folderInput" webkitdirectory directory multiple class="visually-hidden" tabindex="-1" aria-hidden="true">
+  </section>
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <details class="settings">
+    <summary>Settings</summary>
+    <div class="fields">
+      <label>Output file name
+        <input id="outName" type="text" value="llm_bundle.txt" spellcheck="false" autocomplete="off">
+      </label>
+      <label>Skip files larger than (MB)
+        <input id="maxFile" type="number" min="0.01" step="0.5" value="10">
+      </label>
+      <label>Stop when the bundle reaches (MB)
+        <input id="maxTotal" type="number" min="0.01" step="1" value="50">
+      </label>
+    </div>
+  </details>
+
+  <section id="result" hidden>
+    <div class="result-head">
+      <h2 id="rootName"></h2>
+      <div class="row">
+        <button class="btn primary" id="dlBtn" type="button">Download</button>
+        <button class="btn secondary" id="againBtn" type="button">Choose another folder</button>
+      </div>
+    </div>
+    <dl class="stats">
+      <div><dt>Files included</dt><dd id="statIncluded">0</dd></div>
+      <div><dt>Files skipped</dt><dd id="statSkipped">0</dd></div>
+      <div><dt>Bundle size</dt><dd id="statSize">0</dd></div>
+    </dl>
+
+    <h3>Folder structure</h3>
+    <div class="scroll"><pre id="tree"></pre></div>
+
+    <details class="block" id="skippedBlock">
+      <summary id="skippedSummary">Skipped</summary>
+      <div class="scroll"><ul class="skipped" id="skippedList"></ul></div>
+    </details>
+
+    <details class="block">
+      <summary>Preview the bundle</summary>
+      <div class="scroll"><pre id="preview"></pre></div>
+      <p class="hint" id="previewNote"></p>
+    </details>
+  </section>
+</main>
+
+<script>
+(() => {
+"use strict";
+
+/* ---------- Same rules as bundle.py ---------- */
+const DEFAULT_SKIP_DIRS = new Set([".git",".hg",".svn","__pycache__",".venv","venv","env","node_modules",".idea",".vscode"]);
+const DEFAULT_SKIP_EXTENSIONS = new Set([".exe",".dll",".so",".dylib",".bin",".iso",".img",".zip",".tar",".gz",".bz2",".7z",".rar",
+  ".mp3",".wav",".flac",".ogg",".mp4",".mov",".avi",".mkv",".png",".jpg",".jpeg",".gif",".webp",".bmp",".ico",
+  ".ttf",".otf",".woff",".woff2",".sqlite",".db",".pyc",".class",".o"]);
+const TEXT_LIKE_EXTENSIONS = new Set([".txt",".md",".markdown",".rst",".csv",".tsv",".json",".jsonl",".yaml",".yml",".toml",
+  ".ini",".cfg",".conf",".xml",".html",".htm",".css",".scss",".js",".jsx",".ts",".tsx",".py",".rb",".go",".rs",".java",
+  ".c",".cpp",".h",".hpp",".cs",".php",".sh",".bash",".ps1",".sql",".log",".env",".gitignore"]);
+
+const LIBS = {
+  jszip: "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
+  xlsx: "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
+  pdfWorker: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js",
+  pdf: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
+};
+const loaded = new Map();
+function loadScript(src){
+  if (!loaded.has(src)) {
+    loaded.set(src, new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = res; s.onerror = () => rej(new Error("Failed to load " + src));
+      document.head.appendChild(s);
+    }));
+  }
+  return loaded.get(src);
+}
+
+// Python's Path.suffix, lowercased (".gitignore" has no suffix, "a.tar.gz" -> ".gz")
+function pySuffix(name){
+  const i = name.lastIndexOf(".");
+  return (i > 0 && i < name.length - 1) ? name.slice(i).toLowerCase() : "";
+}
+const PY_WS = "[\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const STRIP_RE = new RegExp("^" + PY_WS + "+|" + PY_WS + "+$", "g");
+const pyStrip = s => s.replace(STRIP_RE, "");
+const pyFloat = n => Number.isInteger(n) ? n + ".0" : String(n);
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/* ---------- fnmatch.fnmatchcase ---------- */
+const fnCache = new Map();
+function fnRegex(pat){
+  if (fnCache.has(pat)) return fnCache.get(pat);
+  let i = 0, res = "";
+  const n = pat.length;
+  while (i < n) {
+    const c = pat[i++];
+    if (c === "*") { res += "[\\s\\S]*"; while (pat[i] === "*") i++; }
+    else if (c === "?") res += "[\\s\\S]";
+    else if (c === "[") {
+      let j = i;
+      if (j < n && pat[j] === "!") j++;
+      if (j < n && pat[j] === "]") j++;
+      while (j < n && pat[j] !== "]") j++;
+      if (j >= n) res += "\\[";
+      else {
+        let stuff = pat.slice(i, j).replace(/\\/g, "\\\\");
+        i = j + 1;
+        if (stuff[0] === "!") stuff = "^" + stuff.slice(1);
+        else if (stuff[0] === "^" || stuff[0] === "[") stuff = "\\" + stuff;
+        res += "[" + stuff + "]";
+      }
+    } else res += c.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&");
+  }
+  let re;
+  try { re = new RegExp("^(?:" + res + ")$"); } catch { re = /(?!)/; }
+  fnCache.set(pat, re);
+  return re;
+}
+const fnmatch = (name, pat) => fnRegex(pat).test(name);
+
+/* ---------- Virtual folder ---------- */
+let root = null;
+function newDir(name, rel, parent){ return { name, rel, parent, dirs: new Map(), files: new Map(), gitignoreText: null, _rules: null }; }
+function ensureDir(rel){
+  if (!rel) return root;
+  let d = root;
+  for (const part of rel.split("/")) {
+    if (!d.dirs.has(part)) d.dirs.set(part, newDir(part, d.rel ? d.rel + "/" + part : part, d));
+    d = d.dirs.get(part);
+  }
+  return d;
+}
+function addFile(rel, file){
+  const idx = rel.lastIndexOf("/");
+  const dir = ensureDir(idx === -1 ? "" : rel.slice(0, idx));
+  const name = idx === -1 ? rel : rel.slice(idx + 1);
+  dir.files.set(name, { name, rel, file, parent: dir });
+}
+
+/* ---------- .gitignore ---------- */
+function parseGitignore(text, baseRel){
+  const rules = [];
+  for (const raw of text.split(/\r\n|\r|\n/)) {
+    let line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    let negated = false;
+    if (line.startsWith("!")) { negated = true; line = line.slice(1).trim(); if (!line) continue; }
+    const dirOnly = line.endsWith("/");
+    if (dirOnly) { line = line.replace(/\/+$/, ""); if (!line) continue; }
+    const anchored = line.startsWith("/");
+    const pattern = line.replace(/^\/+/, "");
+    if (!pattern) continue;
+    rules.push({ base: baseRel, pattern, dirOnly, anchored, negated });
+  }
+  return rules;
+}
+async function loadGitignores(dir){
+  const gi = dir.files.get(".gitignore");
+  if (gi) {
+    try { dir.gitignoreText = new TextDecoder("utf-8").decode(await gi.file.arrayBuffer()); }
+    catch { dir.gitignoreText = null; }
+  }
+  for (const d of dir.dirs.values()) await loadGitignores(d);
+}
+function rulesFor(dir){
+  if (dir._rules) return dir._rules;
+  const rules = dir.parent ? rulesFor(dir.parent).slice() : [];
+  if (dir.gitignoreText != null) rules.push(...parseGitignore(dir.gitignoreText, dir.rel));
+  dir._rules = rules;
+  return rules;
+}
+function matchesRule(targetRel, isDir, rule){
+  if (rule.dirOnly && !isDir) return false;
+  let rel;
+  if (rule.base === "") rel = targetRel;
+  else if (targetRel.startsWith(rule.base + "/")) rel = targetRel.slice(rule.base.length + 1);
+  else return false;
+  if (!rel) return false;
+  const parts = rel.split("/");
+  const name = parts[parts.length - 1];
+  const pat = rule.pattern;
+  if (rule.anchored || pat.includes("/")) {
+    if (pat.startsWith("**/")) {
+      const alt = pat.slice(3);
+      if (fnmatch(rel, alt) || parts.some((_, i) => fnmatch(parts.slice(i).join("/"), alt))) return true;
+    }
+    return fnmatch(rel, pat);
+  }
+  if (fnmatch(name, pat) || fnmatch(rel, pat)) return true;
+  return parts.some(p => fnmatch(p, pat));
+}
+function isIgnored(targetRel, isDir, parentDir){
+  let ignored = false;
+  for (const rule of rulesFor(parentDir)) if (matchesRule(targetRel, isDir, rule)) ignored = !rule.negated;
+  return ignored;
+}
+
+/* ---------- Extractors ---------- */
+async function extractPdf(file){
+  try {
+    await loadScript(LIBS.pdfWorker);   // runs pdf.js in the page instead of a separate worker
+    await loadScript(LIBS.pdf);
+    const pdfjs = window.pdfjsLib;
+    pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    const pages = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const tc = await (await doc.getPage(p)).getTextContent();
+      let t = "";
+      for (const it of tc.items) t += (it.str || "") + (it.hasEOL ? "\n" : "");
+      pages.push(t);
+    }
+    doc.destroy();
+    const text = pages.map(pyStrip).filter(Boolean).join("\n\n");
+    return text || null;
+  } catch { return null; }
+}
+
+function docxRunText(el){
+  let out = "";
+  for (const n of el.getElementsByTagName("*")) {
+    switch (n.localName) {
+      case "t": out += n.textContent; break;
+      case "tab": if (n.parentNode && n.parentNode.localName === "r") out += "\t"; break;
+      case "br": case "cr": out += "\n"; break;
+      case "noBreakHyphen": out += "-"; break;
+    }
+  }
+  return out;
+}
+async function extractDocx(file){
+  try {
+    await loadScript(LIBS.jszip);
+    const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+    const entry = zip.file("word/document.xml");
+    if (!entry) return null;
+    const xml = new DOMParser().parseFromString(await entry.async("string"), "application/xml");
+    const body = [...xml.getElementsByTagName("*")].find(n => n.localName === "body");
+    if (!body) return null;
+    const paras = [], tables = [];
+    for (const child of body.children) {
+      if (child.localName === "p") paras.push(child);
+      else if (child.localName === "tbl") tables.push(child);
+    }
+    const parts = [];
+    for (const p of paras) { const t = docxRunText(p); if (pyStrip(t)) parts.push(t); }
+    for (const tbl of tables) {
+      for (const tr of [...tbl.children].filter(n => n.localName === "tr")) {
+        const cells = [...tr.children].filter(n => n.localName === "tc").map(tc =>
+          pyStrip([...tc.children].filter(n => n.localName === "p").map(docxRunText).join("\n")));
+        const rowText = cells.join(" | ");
+        if (rowText.replace(/^[ |]+|[ |]+$/g, "")) parts.push(rowText);
+      }
+    }
+    const text = pyStrip(parts.join("\n"));
+    return text || null;
+  } catch { return null; }
+}
+
+function cellToPy(v){
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) {
+    const p = (x, w = 2) => String(x).padStart(w, "0");
+    return `${v.getFullYear()}-${p(v.getMonth()+1)}-${p(v.getDate())} ${p(v.getHours())}:${p(v.getMinutes())}:${p(v.getSeconds())}`;
+  }
+  if (typeof v === "boolean") return v ? "True" : "False";
+  return String(v);
+}
+async function extractXlsx(file){
+  try {
+    await loadScript(LIBS.xlsx);
+    const XLSX = window.XLSX;
+    const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", cellDates: true });
+    const sheets = [];
+    for (const name of wb.SheetNames) {
+      const ws = wb.Sheets[name];
+      if (!ws || !ws["!ref"]) continue;
+      const range = XLSX.utils.decode_range(ws["!ref"]);
+      range.s.r = 0; range.s.c = 0;   // openpyxl iterates from A1
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true, range });
+      const lines = [`[Sheet: ${name}]`];
+      for (const row of rows) {
+        if (row.some(v => v !== null && v !== undefined)) lines.push(row.map(cellToPy).join("\t"));
+      }
+      if (lines.length > 1) sheets.push(lines.join("\n"));
+    }
+    const text = pyStrip(sheets.join("\n\n"));
+    return text || null;
+  } catch { return null; }
+}
+
+const SPECIAL_EXTRACTORS = { ".pdf": extractPdf, ".docx": extractDocx, ".xlsx": extractXlsx };
+
+function looksMostlyText(raw){
+  if (!raw.length) return false;
+  const sample = raw.subarray(0, 16384);
+  let printable = 0;
+  for (const b of sample) {
+    if (b === 0) return false;
+    if ((b >= 32 && b <= 126) || b === 9 || b === 10 || b === 13 || b >= 128) printable++;
+  }
+  return printable / sample.length >= 0.85;
+}
+
+async function extractPlainOrFallback(entry, maxBytes){
+  const size = entry.file.size;
+  if (size === 0) return { content: null, reason: "Empty file" };
+  if (size > maxBytes) return { content: null, reason: `Larger than ${pyFloat(maxBytes / 1048576)} MB` };
+  let raw;
+  try { raw = new Uint8Array(await entry.file.arrayBuffer()); }
+  catch { return { content: null, reason: "Couldn’t be read" }; }
+
+  if (looksMostlyText(raw) || TEXT_LIKE_EXTENSIONS.has(pySuffix(entry.name))) {
+    let text;
+    try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw); }
+    catch { text = new TextDecoder("windows-1252").decode(raw); }  // cp1252 / latin-1 fallback
+    const cleaned = pyStrip(text);
+    return cleaned ? { content: cleaned } : { content: null, reason: "Only whitespace" };
+  }
+
+  // printable ASCII runs of 12+ characters
+  const runs = [];
+  let start = -1;
+  for (let i = 0; i <= raw.length; i++) {
+    const b = raw[i];
+    const ok = i < raw.length && ((b >= 32 && b <= 126) || b === 9 || b === 10 || b === 13);
+    if (ok && start === -1) start = i;
+    else if (!ok && start !== -1) {
+      if (i - start >= 12) runs.push(decodeAscii(raw, start, i));
+      start = -1;
+    }
+  }
+  if (runs.length) {
+    const text = pyStrip(runs.join("\n"));
+    if (text.length >= 40) return { content: text };
+  }
+  return { content: null, reason: "Binary or unreadable" };
+}
+function decodeAscii(raw, a, b){
+  let s = "";
+  for (let i = a; i < b; i += 65536) s += String.fromCharCode.apply(null, raw.subarray(i, Math.min(b, i + 65536)));
+  return s;
+}
+
+async function extractFileContent(entry, maxBytes){
+  const ext = pySuffix(entry.name);
+  if (DEFAULT_SKIP_EXTENSIONS.has(ext)) return { content: null, reason: `Skipped file type (${ext})` };
+  if (SPECIAL_EXTRACTORS[ext]) {
+    const t = await SPECIAL_EXTRACTORS[ext](entry.file);
+    if (t) return { content: t };
+  }
+  return extractPlainOrFallback(entry, maxBytes);
+}
+
+/* ---------- Tree + bundle ---------- */
+function buildTree(outName){
+  const lines = [root.name + "/"];
+  (function walk(dir, prefix){
+    const entries = [];
+    for (const d of dir.dirs.values()) {
+      if (DEFAULT_SKIP_DIRS.has(d.name) || isIgnored(d.rel, true, dir)) continue;
+      entries.push({ dir: d, name: d.name });
+    }
+    for (const f of dir.files.values()) {
+      if (f.rel === outName || isIgnored(f.rel, false, dir)) continue;
+      entries.push({ file: f, name: f.name });
+    }
+    entries.sort((a, b) => (Number(!!a.file) - Number(!!b.file)) || cmp(a.name.toLowerCase(), b.name.toLowerCase()));
+    entries.forEach((e, idx) => {
+      const last = idx === entries.length - 1;
+      const conn = last ? "`-- " : "|-- ";
+      if (e.dir) { lines.push(prefix + conn + e.name + "/"); walk(e.dir, prefix + (last ? "    " : "|   ")); }
+      else lines.push(prefix + conn + e.name);
+    });
+  })(root, "");
+  return lines.join("\n");
+}
+
+function walkOrder(){
+  // os.walk order: a folder's files (sorted), then each kept subfolder (sorted), depth first
+  const files = [], skippedDirs = [];
+  (function visit(dir){
+    for (const name of [...dir.files.keys()].sort(cmp)) files.push(dir.files.get(name));
+    for (const name of [...dir.dirs.keys()].sort(cmp)) {
+      const d = dir.dirs.get(name);
+      if (DEFAULT_SKIP_DIRS.has(name)) { skippedDirs.push({ rel: d.rel + "/", reason: "Folder skipped by default" }); continue; }
+      if (isIgnored(d.rel, true, dir)) { skippedDirs.push({ rel: d.rel + "/", reason: "Matched .gitignore" }); continue; }
+      visit(d);
+    }
+  })(root);
+  return { files, skippedDirs };
+}
+
+function utf8Length(s){
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xFC00) === 0xDC00) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+
+const extractCache = new Map();
+let runId = 0;
+let state = { output: "", fileName: "llm_bundle.txt" };
+
+function getSettings(){
+  const maxFile = parseFloat(el.maxFile.value);
+  const maxTotal = parseFloat(el.maxTotal.value);
+  return {
+    outName: normalizeName(el.outName.value),
+    maxFileMb: maxFile > 0 ? maxFile : 10,
+    maxTotalMb: maxTotal > 0 ? maxTotal : 50
+  };
+}
+function normalizeName(v){
+  let n = (v || "").trim().replace(/[\\/:*?"<>|]+/g, "_");
+  if (!n) n = "llm_bundle.txt";
+  if (!/\.(txt|md)$/i.test(n)) n += ".txt";
+  return n;
+}
+
+async function build(){
+  if (!root) return;
+  const my = ++runId;
+  const { outName, maxFileMb, maxTotalMb } = getSettings();
+  const maxFileBytes = Math.floor(maxFileMb * 1048576);
+  const maxTotalBytes = Math.floor(maxTotalMb * 1048576);
+
+  const tree = buildTree(outName);
+  const header = `FOLDER BUNDLE ROOT: ${root.name}\n${"=".repeat(80)}\n\nDIRECTORY STRUCTURE\n${"-".repeat(80)}\n${tree}\n${"=".repeat(80)}\n\n`;
+  const parts = [header];
+  let total = utf8Length(header);
+  let included = 0, stopped = false;
+  const skipped = [];
+  const { files, skippedDirs } = walkOrder();
+
+  for (let k = 0; k < files.length; k++) {
+    if (my !== runId) return;
+    const f = files[k];
+    if (k % 5 === 0) setStatus(`Reading files… ${k + 1} of ${files.length}`);
+    if (f.rel === outName) { skipped.push({ rel: f.rel, reason: "Same name as the output file" }); continue; }
+    if (isIgnored(f.rel, false, f.parent)) { skipped.push({ rel: f.rel, reason: "Matched .gitignore" }); continue; }
+    if (stopped) { skipped.push({ rel: f.rel, reason: "Bundle size limit reached" }); continue; }
+
+    const key = f.rel + "|" + maxFileBytes;
+    let r = extractCache.get(key);
+    if (!r) { r = await extractFileContent(f, maxFileBytes); extractCache.set(key, r); }
+    if (my !== runId) return;
+    if (!r.content) { skipped.push({ rel: f.rel, reason: r.reason || "Unreadable" }); continue; }
+
+    const block = `===== FILE START: ${f.rel} =====\n${r.content}\n===== FILE END: ${f.rel} =====\n\n`;
+    const bb = utf8Length(block);
+    if (total + bb > maxTotalBytes) {
+      parts.push(`[STOPPED: Reached max total bundle size of ${pyFloat(maxTotalMb)} MB]\n`);
+      stopped = true;
+      skipped.push({ rel: f.rel, reason: "Bundle size limit reached" });
+      continue;
+    }
+    parts.push(block);
+    total += bb;
+    included++;
+  }
+
+  state.output = parts.join("");
+  state.fileName = outName;
+  render({ tree, included, skipped: skippedDirs.concat(skipped), fileCount: skipped.length, bytes: utf8Length(state.output) });
+  setStatus("");
+}
+
+/* ---------- UI ---------- */
+const $ = id => document.getElementById(id);
+const el = {
+  drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("status"),
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"),
+  result: $("result"), rootName: $("rootName"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
+  statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"),
+  tree: $("tree"), skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"),
+  skippedList: $("skippedList"), preview: $("preview"), previewNote: $("previewNote")
+};
+
+function setStatus(msg, isErr){
+  el.status.textContent = msg;
+  el.status.classList.toggle("err", !!isErr);
+}
+function fmtBytes(n){
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(2) + " MB";
+}
+
+const PREVIEW_CHARS = 60000;
+function render({ tree, included, skipped, fileCount, bytes }){
+  el.result.hidden = false;
+  el.rootName.textContent = root.name;
+  el.statIncluded.textContent = included.toLocaleString();
+  el.statSkipped.textContent = fileCount.toLocaleString();
+  el.statSize.textContent = fmtBytes(bytes);
+  el.dlBtn.textContent = "Download " + state.fileName;
+  el.tree.textContent = tree;
+
+  el.skippedList.replaceChildren();
+  for (const s of skipped) {
+    const li = document.createElement("li");
+    const code = document.createElement("code"); code.textContent = s.rel;
+    const span = document.createElement("span"); span.textContent = s.reason;
+    li.append(code, span);
+    el.skippedList.append(li);
+  }
+  el.skippedBlock.hidden = skipped.length === 0;
+  el.skippedSummary.textContent = `Skipped (${skipped.length})`;
+
+  const out = state.output;
+  el.preview.textContent = out.length > PREVIEW_CHARS ? out.slice(0, PREVIEW_CHARS) : out;
+  el.previewNote.textContent = out.length > PREVIEW_CHARS
+    ? `Showing the first ${PREVIEW_CHARS.toLocaleString()} characters. The download has everything.` : "";
+}
+
+async function loadFromFileList(fileList){
+  const files = [...fileList];
+  if (!files.length) return;
+  const firstPath = files[0].webkitRelativePath || "";
+  const rootName = firstPath.includes("/") ? firstPath.split("/")[0] : "Selected files";
+  root = newDir(rootName, "", null);
+  for (const f of files) {
+    const p = f.webkitRelativePath || f.name;
+    const rel = p.includes("/") ? p.split("/").slice(1).join("/") : p;
+    if (rel) addFile(rel, f);
+  }
+  await afterLoad();
+}
+
+function readAllEntries(dirEntry){
+  const reader = dirEntry.createReader();
+  return new Promise((resolve, reject) => {
+    const out = [];
+    const next = () => reader.readEntries(batch => {
+      if (!batch.length) resolve(out); else { out.push(...batch); next(); }
+    }, reject);
+    next();
+  });
+}
+async function traverse(entry, rel){
+  if (entry.isFile) {
+    const file = await new Promise((res, rej) => entry.file(res, rej));
+    addFile(rel, file);
+  } else if (entry.isDirectory) {
+    if (rel) ensureDir(rel);
+    if (rel && DEFAULT_SKIP_DIRS.has(entry.name)) return;  // never read, so don’t list it
+    for (const child of await readAllEntries(entry)) {
+      await traverse(child, rel ? rel + "/" + child.name : child.name);
+    }
+  }
+}
+async function loadFromDrop(dt){
+  const entries = [...dt.items].map(it => it.webkitGetAsEntry ? it.webkitGetAsEntry() : null).filter(Boolean);
+  if (!entries.length) { setStatus("Drop a folder from your computer, or use Choose folder.", true); return; }
+  setStatus("Listing files…");
+  if (entries.length === 1 && entries[0].isDirectory) {
+    root = newDir(entries[0].name, "", null);
+    for (const child of await readAllEntries(entries[0])) await traverse(child, child.name);
+  } else {
+    root = newDir("Dropped files", "", null);
+    for (const e of entries) await traverse(e, e.name);
+  }
+  await afterLoad();
+}
+
+async function afterLoad(){
+  extractCache.clear();
+  fnCache.clear();
+  setStatus("Reading .gitignore files…");
+  await loadGitignores(root);
+  try { await build(); }
+  catch (err) { setStatus("Something went wrong while bundling: " + (err && err.message || err), true); }
+}
+
+el.pickBtn.addEventListener("click", () => el.input.click());
+el.againBtn.addEventListener("click", () => el.input.click());
+el.input.addEventListener("change", async () => {
+  try { await loadFromFileList(el.input.files); }
+  catch (err) { setStatus("Couldn’t read that folder: " + (err && err.message || err), true); }
+  el.input.value = "";
+});
+
+// Drag and drop
+["dragenter", "dragover"].forEach(t => window.addEventListener(t, e => {
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  el.drop.classList.add("over");
+}));
+window.addEventListener("dragleave", e => { if (!e.relatedTarget) el.drop.classList.remove("over"); });
+window.addEventListener("drop", async e => {
+  e.preventDefault();
+  el.drop.classList.remove("over");
+  try { await loadFromDrop(e.dataTransfer); }
+  catch (err) { setStatus("Couldn’t read what you dropped: " + (err && err.message || err), true); }
+});
+
+// Rebuild when settings change
+let debounce;
+[el.outName, el.maxFile, el.maxTotal].forEach(inp => inp.addEventListener("input", () => {
+  clearTimeout(debounce);
+  debounce = setTimeout(() => { if (root) build().catch(err => setStatus(String(err), true)); }, 400);
+}));
+
+/* ---------- Download ---------- */
+const hasClaude = !!(window.claude && typeof window.claude.use === "function");
+const downloadsReady = hasClaude ? window.claude.use("downloads").catch(() => null) : Promise.resolve(null);
+
+function blobDownload(name, text){
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+el.dlBtn.addEventListener("click", async () => {
+  if (!state.output) return;
+  const name = state.fileName;
+  if (!hasClaude) { blobDownload(name, state.output); setStatus("Downloaded " + name); return; }
+  el.dlBtn.disabled = true;
+  setStatus("Preparing download…");
+  try {
+    const dl = await downloadsReady;
+    if (!dl) {
+      setStatus("Saving files isn’t available in this view. Open this page on its own in claude.ai to download.", true);
+      return;
+    }
+    await dl.save({ filename: name, data: new Blob([state.output], { type: "text/plain" }) });
+    setStatus("Saved " + name);
+  } catch (err) {
+    const code = err && err.code;
+    if (code === "declined") setStatus("Download cancelled.");
+    else if (code === "rate_limited") setStatus("A save prompt is already open. Try again in a moment.", true);
+    else if (code === "host_unavailable") setStatus("This app can’t save files. Open the page in a browser or on a computer to download.", true);
+    else setStatus("Couldn’t save the file" + (err && err.message ? ": " + err.message : "."), true);
+  } finally {
+    el.dlBtn.disabled = false;
+  }
+});
+})();
+</script>
+</body>
+</html>

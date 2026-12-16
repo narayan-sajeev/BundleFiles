@@ -1,49 +1,42 @@
-# Folder Context Bundler (`bundle.py`)
+# Folder Context Bundler
 
-A command-line Python script that walks a target folder (including nested subfolders), respects `.gitignore` rules, extracts readable content across multiple file formats, records the folder tree, and writes everything into a single consolidated file for LLM uploads.
+A single-page web app that walks a folder (including nested subfolders), respects `.gitignore` rules, extracts readable content across multiple file formats, records the folder tree, and lets you download everything as one consolidated `.txt` file for LLM uploads.
 
 ## Why This Exists
 
-Many LLM interfaces cap how many files you can attach in a single turn. `bundle.py` packs readable project files and their relative paths into one text file while skipping binaries, ignored files, and unreadable items.
-
-## Requirements
-
-- **Python 3.10+** (standard library only for basic text and fallback extraction)
-- **Optional format parsers** for richer extraction from `.pdf`, `.docx`, and `.xlsx` files:
-
-```bash
-pip install pypdf python-docx openpyxl
-```
-
-If those packages are not installed, the script does not crash on `.pdf`, `.docx`, or `.xlsx`; it safely skips or falls back.
+Many LLM interfaces cap how many files you can attach in a single turn. The bundler packs readable project files and their relative paths into one text file while skipping binaries, ignored files, and unreadable items.
 
 ## Usage
 
-You must pass the target folder path on the command line. By default, the output file is saved in the **same directory as `bundle.py`**.
+1. Open `index.html` in a browser (double-click it, or serve the folder with any static host such as GitHub Pages).
+2. Drag a folder onto the page, or click **Choose folder**.
+3. Review the folder tree, the skipped files, and the preview.
+4. Click **Download** to save the bundle.
 
-```bash
-python /path/to/bundle.py /path/to/target_folder
-```
+Everything runs locally in your browser. Files are never uploaded.
 
-### Options
+### Settings
 
-- `-o`, `--output`: Output filename (default: `llm_bundle.txt`). Relative names resolve inside `bundle.py`'s directory; passing an absolute path writes to that exact path.
-- `--max-file-mb`: Skip individual raw files larger than this size in MB (default: `10.0`).
-- `--max-total-mb`: Stop appending once the output reaches this size in MB (default: `50.0`).
+- **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added).
+- **Skip files larger than (MB)**: skip individual raw files above this size (default `10`).
+- **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
 
-### Example
+Changing a setting rebuilds the bundle immediately.
 
-```bash
-python /path/to/bundle.py ./my_project -o my_project_context.txt --max-total-mb 25
-```
+## Requirements
+
+- A modern browser. Chrome, Edge, Firefox, and Safari all support folder selection; drag-and-drop of folders works in Chrome, Edge, and Firefox.
+- An internet connection the first time a PDF, `.docx`, or `.xlsx` file is processed, since the page loads [pdf.js](https://mozilla.github.io/pdf.js/), [JSZip](https://stuk.github.io/jszip/), and [SheetJS](https://sheetjs.com/) from cdnjs on demand. Plain-text bundling works offline.
 
 ## How It Works
 
-1. **`.gitignore` matching**: Loads `.gitignore` rules from the root and nested subdirectories, filtering out matched files and folders from both the directory tree and content extraction.
-2. **Directory structure**: Writes a visual tree of included folders and files near the top of the bundle, and wraps each file's text in `===== FILE START: <path> =====` and `===== FILE END: <path> =====` markers.
-3. **Multi-format extraction**: Uses dedicated extractors for `.pdf`, `.docx`, and `.xlsx` when available, decodes text-like files across common encodings (`utf-8`, `utf-8-sig`, `cp1252`, `latin-1`), falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files.
+1. **`.gitignore` matching**: loads `.gitignore` rules from the root and nested subdirectories (including `!` negations, anchored `/` patterns, and directory-only `/` suffixes), filtering matched files and folders from both the directory tree and content extraction. `.git`, `node_modules`, `.venv`, `venv`, `env`, `__pycache__`, `.idea`, `.vscode`, `.hg`, and `.svn` are always skipped.
+2. **Directory structure**: writes a visual tree of included folders and files near the top of the bundle, and wraps each file's text in `===== FILE START: <path> =====` and `===== FILE END: <path> =====` markers.
+3. **Multi-format extraction**: uses dedicated extractors for `.pdf`, `.docx`, and `.xlsx`, decodes text-like files as UTF-8 with a Windows-1252 fallback, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files.
 
 ## Limitations
 
+- Browsers don't expose a folder's absolute path, so the bundle header shows only the folder name.
+- Empty folders aren't visible when using **Choose folder** (they are with drag-and-drop).
 - Not every proprietary, encrypted, scanned-image PDF, media, or archive format can be parsed cleanly into text; unreadable files are skipped.
 - Combining many files into one bundle bypasses file-count limits, not LLM context-window limits, upload size caps, or prompt noise when irrelevant files are included.
