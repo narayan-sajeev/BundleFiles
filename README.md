@@ -9,13 +9,13 @@ Many LLM interfaces cap how many files you can attach in a single turn. `bundle.
 ## Requirements
 
 - **Python 3.10+** (standard library only for basic text and fallback extraction)
-- **Optional format parsers** for richer extraction from Office/PDF files:
+- **Optional format parsers** for richer extraction from `.pdf`, `.docx`, and `.xlsx` files:
 
 ```bash
-pip install -r requirements.txt
+pip install pypdf python-docx openpyxl
 ```
 
-If optional packages are not installed, the script does not crash on `.pdf`, `.docx`, or `.xlsx`; it safely skips or falls back.
+If those packages are not installed, the script does not crash on `.pdf`, `.docx`, or `.xlsx`; it safely skips or falls back.
 
 ## Usage
 
