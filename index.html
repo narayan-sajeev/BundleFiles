@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Folder bundler</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='7' width='16' height='20' rx='2.5' transform='rotate(-12 13 17)' fill='%23fff' stroke='%23A9B6B0' stroke-width='1.6'/%3E%3Crect x='11' y='7' width='16' height='20' rx='2.5' transform='rotate(12 19 17)' fill='%23fff' stroke='%23A9B6B0' stroke-width='1.6'/%3E%3Crect x='8' y='5' width='16' height='22' rx='2.5' fill='%23fff' stroke='%231D6B57' stroke-width='1.8'/%3E%3Cpath d='M11.5 9.5h5' stroke='%231D6B57' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M11.5 14h9M11.5 18h9M11.5 22h6' stroke='%23A9B6B0' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#F5F7F5">
 <meta name="description" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel, PowerPoint, RTF, OpenDocument, email and notebook files, skips binaries, shows the folder tree and what was skipped, and shows its size in tokens, lets you untick files, split it into parts, and copy or download the result. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -45,7 +47,8 @@ body{margin:0;background:var(--paper);color:var(--ink);
   font-family:"Schibsted Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .mono,.frow .nm,ul.skipped code,pre{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-main{max-width:800px;margin:0 auto;padding:64px 24px 48px}
+body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+main{width:100%;max-width:800px;margin:0 auto;padding:clamp(56px,11vh,120px) 24px 48px;flex:1}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 [hidden]{display:none !important}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -85,6 +88,7 @@ h1{font-size:clamp(2rem,5.2vw,2.75rem);font-weight:700;letter-spacing:-.025em;li
 .drop.over{background:var(--accent-soft);border-color:var(--accent)}
 .drop.over::after{border-color:var(--accent)}
 .drop > *{position:relative;z-index:1}
+.drop > .visually-hidden{position:absolute}
 .sheets{position:relative;width:54px;height:66px;margin:0 0 14px;flex:none}
 .sheet{position:absolute;inset:0;border-radius:6px;background:var(--surface);border:1.5px solid var(--line-strong);
   transition:transform .45s cubic-bezier(.2,.8,.2,1),border-color .2s}
@@ -99,8 +103,9 @@ h1{font-size:clamp(2rem,5.2vw,2.75rem);font-weight:700;letter-spacing:-.025em;li
 .drop .hint{max-width:44ch}
 .drop .btn{margin-top:18px}
 /* After a folder loads, the drop zone steps back into a slim bar */
-.drop.compact{flex-direction:row;text-align:left;gap:14px;padding:14px 16px 14px 20px;border-radius:12px;box-shadow:none}
-.drop.compact::after{inset:5px;border-radius:8px}
+.drop.compact{flex-direction:row;text-align:left;gap:14px;padding:12px 12px 12px 18px;border-radius:12px;box-shadow:none}
+.drop.compact::after{inset:5px;border-radius:8px;opacity:0}
+.drop.compact.over::after{opacity:1}
 .drop.compact .sheets{width:26px;height:32px;margin:0}
 .drop.compact .sheet{border-radius:4px;border-width:1.25px}
 .drop.compact .sheet.s1{transform:translate(-6px,2px) rotate(-12deg)}
@@ -128,7 +133,7 @@ details[open] > summary::before{transform:rotate(45deg) translate(-1px,-1px)}
 summary:hover{color:var(--accent)}
 
 /* ----- Settings ----- */
-details.settings{margin-top:22px}
+details.settings{margin-top:18px}
 .settings-body{margin-top:14px;padding:22px 24px;background:var(--surface);border:1px solid var(--line);border-radius:12px;
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 28px}
 .settings-body fieldset{margin:0;padding:0;border:0;min-width:0;display:flex;flex-direction:column;gap:12px}
@@ -174,9 +179,25 @@ h3{font-size:1rem;font-weight:700;letter-spacing:-.01em;margin:0}
 .part-meta{color:var(--muted);font-size:.875rem;flex:1}
 
 /* Files, behind their disclosure */
-.more{margin-top:24px;padding-top:6px;border-top:1px solid var(--line)}
-.more details.block{margin-top:14px}
-.files-body{margin-top:12px}
+.more{margin-top:24px;border-top:1px solid var(--line)}
+.more > details{margin:0;border-bottom:1px solid var(--line)}
+.more > details:last-child{border-bottom:0}
+.more > details > summary{display:flex;width:100%;align-items:center;gap:12px;padding:15px 2px;font-size:.9375rem}
+.more > details > summary::before{display:none}
+.more > details > summary::after{content:"";width:7px;height:7px;flex:none;border-right:1.75px solid var(--faint);border-bottom:1.75px solid var(--faint);
+  transform:rotate(-45deg);margin-right:4px;transition:transform .15s}
+.more > details[open] > summary::after{transform:rotate(45deg) translate(-2px,-2px)}
+.more > details > summary:hover .opt-label{color:var(--accent)}
+.more > details > summary:hover{color:inherit}
+.opt-label{flex:1;min-width:0}
+.opt-meta{color:var(--muted);font-weight:400;font-size:.875rem;font-variant-numeric:normal}
+.opt-meta:empty{display:none}
+.more > details > :not(summary){margin-bottom:18px}
+.more > details > p.hint{margin-top:-8px}
+.more .settings-body{margin-top:2px;padding:0;border:0;background:none}
+.more .settings-foot{padding-top:14px}
+#result{padding-bottom:12px}
+.files-body{margin-top:2px}
 .files-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px}
 .files-note{margin:0 0 10px;font-size:.875rem;color:var(--muted)}
 .filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 10px}
@@ -216,9 +237,7 @@ h3{font-size:1rem;font-weight:700;letter-spacing:-.01em;margin:0}
 .empty{margin:0;padding:14px 16px;color:var(--muted);font-size:.875rem}
 
 /* Skipped list and preview */
-details.block{margin-top:20px}
-details.block + details.block{margin-top:12px}
-details.block > div,details.block > p{margin-top:10px}
+details.block > div,details.block > p{margin-top:2px}
 ul.skipped{list-style:none;margin:0;padding:4px 0}
 ul.skipped li{display:flex;flex-wrap:wrap;gap:2px 14px;padding:7px 16px;border-top:1px solid var(--line);font-size:.875rem}
 ul.skipped li:first-child{border-top:0}
@@ -228,7 +247,7 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
 
 
 /* ----- Footer ----- */
-.site-foot{max-width:800px;margin:0 auto;padding:0 24px 48px;color:var(--faint);font-size:.875rem}
+.site-foot{width:100%;max-width:800px;margin:0 auto;padding:0 24px 40px;color:var(--faint);font-size:.875rem}
 .site-foot a{color:var(--muted);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .site-foot a:hover{color:var(--accent)}
 
@@ -255,7 +274,7 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
 <main>
   <header class="intro">
     <h1>Folder bundler</h1>
-    <p class="lede">Turn a folder into one text file for an AI chat. Code, documents, slides, spreadsheets, emails and scans are read for you, and your files never leave your browser.</p>
+    <p class="lede">Turn a folder into one text file for an AI chat. Documents, spreadsheets and scans are read too, and nothing leaves your browser.</p>
   </header>
 
   <section class="drop" id="drop" aria-labelledby="dropTitle">
@@ -269,8 +288,8 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
   </section>
   <p class="status"><span id="statusText" role="status" aria-live="polite"></span><button type="button" class="link" id="statusBtn" hidden></button></p>
 
-  <details class="settings">
-    <summary>Settings</summary>
+  <details class="settings" id="settings">
+    <summary><span class="opt-label">Settings</span><span class="opt-meta"></span></summary>
     <div class="settings-body">
       <fieldset>
         <legend>Output</legend>
@@ -330,9 +349,9 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
       <ol class="parts-list" id="partsList"></ol>
     </section>
 
-    <div class="more">
+    <div class="more" id="more">
       <details class="block" id="filesBlock">
-        <summary id="filesSummary">Choose which files to include</summary>
+        <summary><span class="opt-label">Choose which files to include</span><span class="opt-meta" id="filesMeta"></span></summary>
         <div class="files-body">
           <div class="files-tools">
             <div class="filter-field">
@@ -350,12 +369,12 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
       </details>
 
       <details class="block" id="skippedBlock">
-        <summary id="skippedSummary">Skipped files</summary>
+        <summary><span class="opt-label">Skipped files</span><span class="opt-meta" id="skippedMeta"></span></summary>
         <div class="scroll"><ul class="skipped" id="skippedList"></ul></div>
       </details>
 
       <details class="block">
-        <summary>Preview the bundle</summary>
+        <summary><span class="opt-label">Preview the bundle</span><span class="opt-meta"></span></summary>
         <div class="scroll"><pre id="preview"></pre></div>
         <p class="hint" id="previewNote"></p>
       </details>
@@ -363,7 +382,7 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
   </section>
 </main>
 <footer class="site-foot">
-  <p>Free and open source. Your files never leave your browser; <a href="https://github.com/narayan-sajeev/BundleFiles">see the code on GitHub</a>.</p>
+  <p>Free and open source. <a href="https://github.com/narayan-sajeev/BundleFiles">See the code on GitHub</a>.</p>
 </footer>
 
 <script>
@@ -2271,12 +2290,12 @@ async function build(){
 const $ = id => document.getElementById(id);
 const el = {
   drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("statusText"), statusBtn: $("statusBtn"),
-  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), filesBlock: $("filesBlock"), filesSummary: $("filesSummary"), summary: $("summary"),
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), filesBlock: $("filesBlock"), filesMeta: $("filesMeta"), settings: $("settings"), more: $("more"), summary: $("summary"),
   useGitignore: $("useGitignore"), skipNoise: $("skipNoise"), useOcr: $("useOcr"), resetSettings: $("resetSettings"),
   result: $("result"), rootName: $("rootName"), actions: $("actions"), copyBtn: $("copyBtn"), dlBtn: $("dlBtn"), dropTitle: $("dropTitle"),
   sizeNote: $("sizeNote"), parts: $("parts"), partsList: $("partsList"), partsTitle: $("partsTitle"),
   filesList: $("filesList"), filesNote: $("filesNote"), filterInput: $("filterInput"), filterClear: $("filterClear"), bulkBtn: $("bulkBtn"), viewBtns: [...document.querySelectorAll("[data-view]")],
-  skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"), skippedList: $("skippedList"),
+  skippedBlock: $("skippedBlock"), skippedMeta: $("skippedMeta"), skippedList: $("skippedList"),
   preview: $("preview"), previewNote: $("previewNote")
 };
 
@@ -2316,6 +2335,7 @@ const PREVIEW_CHARS = 60000;
 function render({ included, skipped, fileCount }){
   el.result.hidden = false;
   el.drop.classList.add("compact");
+  if (el.settings.parentElement !== el.more) el.more.append(el.settings);   // settings join the other options
   el.dropTitle.textContent = "Drop another folder here";
   el.pickBtn.textContent = "Choose folder";
   el.rootName.textContent = root.name;
@@ -2384,7 +2404,7 @@ function render({ included, skipped, fileCount }){
     return li;
   }));
   el.skippedBlock.hidden = skipped.length === 0;
-  el.skippedSummary.textContent = `Skipped files (${skipped.length})`;
+  el.skippedMeta.textContent = skipped.length.toLocaleString();
 
   const out = parts ? parts[0].text : state.output;
   el.preview.textContent = out.length > PREVIEW_CHARS ? out.slice(0, PREVIEW_CHARS) : out;
@@ -2486,7 +2506,7 @@ function dirStats(){
 function refreshFilesPanel(){
   if (!model) return;
   const offCount = model.fileRels.filter(r => excluded.has(r)).length;
-  el.filesSummary.textContent = "Choose which files to include" + (offCount ? ` (${offCount.toLocaleString()} unticked)` : "");
+  el.filesMeta.textContent = offCount ? `${offCount.toLocaleString()} unticked` : "";
   el.filesNote.replaceChildren();
   if (offCount) {
     el.filesNote.append(`${offCount.toLocaleString()} file${offCount === 1 ? "" : "s"} unticked${restoredCount ? " (remembered from last time)" : ""}. `);
