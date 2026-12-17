@@ -40,6 +40,7 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
    | --- | --- |
    | PDF (`.pdf`) | Text of every page |
    | Word (`.docx`, `.docm`) | Text in document order with headings as `#`, numbered and bulleted lists, tables as `a \| b \| c` rows, text boxes, headers, footers, footnotes, endnotes, and comments |
+   | Old Word (`.doc`, `.dot`) | Body text, tables, text boxes, footnotes, endnotes, and comments (no headings or list numbering); `.doc` files that are really RTF or HTML are read as text |
    | PowerPoint (`.pptx`, `.pptm`) | Each slide's text in order, including tables and SmartArt, plus speaker notes; hidden slides are labeled |
    | Spreadsheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`) | Every sheet as tab-separated rows, with values shown as formatted (`12.5%`, `$1,200`), dates as `YYYY-MM-DD`, and the formula itself when a cell has no saved result |
    | Jupyter notebooks (`.ipynb`) | Markdown cells, code cells, and text output; image output is omitted and long output is shortened |
@@ -51,6 +52,6 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
 - Browsers don't expose a folder's absolute path, so the bundle header shows only the folder name.
 - Empty folders aren't visible when using **Choose folder** (they are with drag-and-drop).
 - Scanned or image-only PDFs have no text to extract (there's no OCR), and password-protected files can't be opened; both are skipped.
-- Old and non-Microsoft office formats (`.doc`, `.ppt`, `.odt`, `.odp`, `.pages`, `.key`, `.numbers`) are skipped; save them as `.docx`, `.pptx`, `.xlsx`, or PDF to include them.
+- Old PowerPoint files (`.ppt`), Word 6/95 files, and non-Microsoft office formats (`.odt`, `.odp`, `.pages`, `.key`, `.numbers`) are skipped; save them as `.docx`, `.pptx`, `.xlsx`, or PDF to include them.
 - Charts and images inside documents aren't described, only their text.
 - Combining many files into one bundle bypasses file-count limits, not LLM context-window limits, upload size caps, or prompt noise when irrelevant files are included.

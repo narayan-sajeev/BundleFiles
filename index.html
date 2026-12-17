@@ -417,7 +417,7 @@ function docxContext(styles, numbering){
       nums[attr(n, "numId")] = attr(kid(n, "abstractNumId"), "val");
     }
   }
-  return { styleInfo, abstract, nums, counters: new Map() };
+  return { styleInfo, abstract, nums, counters: new Map(), noteNums: { footnote: new Map(), endnote: new Map() } };
 }
 function paragraphPrefix(p, ctx){
   const pPr = kid(p, "pPr");
@@ -449,6 +449,12 @@ function paragraphPrefix(p, ctx){
   });
   return prefix + indent + (label ? label + " " : "- ");
 }
+// Number notes in the order they're referenced, as Word displays them
+function noteNumber(ctx, kind, id){
+  const m = ctx.noteNums[kind];
+  if (!m.has(id)) m.set(id, m.size + 1);
+  return m.get(id);
+}
 function wordInline(node, ctx, extra){
   let s = "";
   for (const n of node.children) {
@@ -458,8 +464,8 @@ function wordInline(node, ctx, extra){
       case "ptab": s += "\t"; break;
       case "br": case "cr": s += "\n"; break;
       case "noBreakHyphen": s += "-"; break;
-      case "footnoteReference": s += `[^${attr(n, "id")}]`; break;
-      case "endnoteReference": s += `[^e${attr(n, "id")}]`; break;
+      case "footnoteReference": s += `[^${noteNumber(ctx, "footnote", attr(n, "id"))}]`; break;
+      case "endnoteReference": s += `[^e${noteNumber(ctx, "endnote", attr(n, "id"))}]`; break;
       case "txbxContent": renderWordBlocks(n, ctx, extra); break;   // text boxes become their own lines
       case "pPr": case "rPr": case "del": case "delText": case "instrText": case "Fallback": break;
       default: s += wordInline(n, ctx, extra);
@@ -552,9 +558,9 @@ async function extractDocx(file){
       const l = [];
       renderWordBlocks(n, ctx, l);
       const t = pyStrip(l.map(pyStrip).filter(Boolean).join(" "));
-      if (t) lines.push(`[^${idPrefix}${attr(n, "id")}] ${t}`);
+      if (t) lines.push([noteNumber(ctx, tag, attr(n, "id")), t]);
     }
-    return lines;
+    return lines.sort((a, b) => a[0] - b[0]).map(([num, t]) => `[^${idPrefix}${num}] ${t}`);
   }
   const footnotes = await notes("word/footnotes.xml", "footnote", "");
   const endnotes = await notes("word/endnotes.xml", "endnote", "e");
@@ -739,15 +745,237 @@ async function extractIpynb(file){
   return parts.join("\n\n");
 }
 
+/* ----- Old Word (.doc, Word 97–2003) ----- */
+// Reads the text stories straight out of the binary file using the piece table.
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+async function extractDoc(file){
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // Many ".doc" files are really RTF, HTML or text; let the plain-text reader take those
+  if (!(bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0)) return null;
+  await loadScript(LIBS.xlsx);
+  const CFB = window.XLSX.CFB;
+  const cfb = CFB.read(bytes, { type: "array" });
+  const stream = name => { const e = CFB.find(cfb, name); return e && e.content ? Uint8Array.from(e.content) : null; };
+  const wd = stream("WordDocument");
+  if (!wd || u16(wd, 0) !== 0xA5EC) throw new Error("Not a Word document");
+  const flags = u16(wd, 0x0A);
+  if (flags & 0x0100) throw new Error("Document is encrypted (password)");
+  if (u16(wd, 2) < 0xC1) throw new Error("Word 6/95 format isn't supported");
+  const table = stream(flags & 0x0200 ? "1Table" : "0Table");
+  if (!table) throw new Error("Missing table stream");
+  const fcLcb = off => [u32(wd, off), u32(wd, off + 4)];
+
+  // Piece table: which bytes of the WordDocument stream hold each run of characters
+  const [fcClx, lcbClx] = fcLcb(0x01A2);
+  let i = fcClx;
+  const end = fcClx + lcbClx;
+  while (i < end && table[i] === 0x01) i += 3 + u16(table, i + 1);   // skip property runs
+  if (table[i] !== 0x02) throw new Error("No piece table");
+  const lcb = u32(table, i + 1), plc = i + 5;
+  const n = (lcb - 4) / 12;
+  const pieces = [];
+  for (let k = 0; k < n; k++) {
+    const raw = u32(table, plc + (n + 1) * 4 + k * 8 + 2);
+    const compressed = (raw & 0x40000000) !== 0;
+    const fc = raw & 0x3FFFFFFF;
+    pieces.push({ cpStart: u32(table, plc + k * 4), cpEnd: u32(table, plc + (k + 1) * 4), compressed, offset: compressed ? fc / 2 : fc });
+  }
+  const cp1252 = new TextDecoder("windows-1252"), utf16 = new TextDecoder("utf-16le");
+  function textRange(a, b){
+    let s = "";
+    for (const p of pieces) {
+      const lo = Math.max(a, p.cpStart), hi = Math.min(b, p.cpEnd);
+      if (lo >= hi) continue;
+      if (p.compressed) s += cp1252.decode(wd.subarray(p.offset + (lo - p.cpStart), p.offset + (hi - p.cpStart)));
+      else s += utf16.decode(wd.subarray(p.offset + (lo - p.cpStart) * 2, p.offset + (hi - p.cpStart) * 2));
+    }
+    return s;
+  }
+  // PLC helper: n+1 character positions followed by n data records of `size` bytes
+  function plcPositions(off, size){
+    const [fc, len] = fcLcb(off);
+    if (!len) return [];
+    const count = size ? (len - 4) / (4 + size) : len / 4 - 1;
+    const cps = [];
+    for (let k = 0; k <= count; k++) cps.push(u32(table, fc + k * 4));
+    return cps;
+  }
+
+  // Turn Word's control characters into plain text
+  function clean(s, refs, base){
+    let out = "", fieldStack = [];
+    for (let k = 0; k < s.length; k++) {
+      const ch = s[k], code = s.charCodeAt(k);
+      if (code === 0x13) { fieldStack.push(false); continue; }            // field start: hide the field code…
+      if (code === 0x14) { if (fieldStack.length) fieldStack[fieldStack.length - 1] = true; continue; }  // …show its result
+      if (code === 0x15) { fieldStack.pop(); continue; }
+      if (fieldStack.some(shown => !shown)) continue;
+      switch (code) {
+        case 0x0D: out += "\n"; break;                                     // paragraph
+        case 0x0B: case 0x0C: case 0x0E: out += "\n"; break;               // line, page, column break
+        case 0x07: out += rowEnds && base != null && rowEnds.has(base + k) ? "\x08" : "\x07"; break;   // cell / row end
+        case 0x1E: out += "-"; break;
+        case 0x02: out += refs ? refs(k) : ""; break;                      // note reference
+        case 0x01: case 0x05: case 0x08: case 0x1F: break;                 // pictures, comment marks, drawings, soft hyphens
+        default: if (code >= 0x20 || code === 0x09) out += ch;
+      }
+    }
+    return out.includes("\x08") ? formatMarkedTables(out) : formatDocTables(out);
+  }
+  // With Word's row-end marks known (\x08), cells end with \x07 and rows with \x08
+  function formatMarkedTables(s){
+    let out = "", rows = [], row = [], buf = "", inTable = false, afterRow = false;
+    const fmt = () => { if (rows.length) out += rows.map(r => r.map(c => pyStrip(c).replace(/\n+/g, W_SEP)).join(" | ")).join("\n") + "\n"; rows = []; };
+    const splitOff = () => { const p = buf.lastIndexOf("\n"); out += buf.slice(0, p + 1); buf = buf.slice(p + 1); };
+    for (const ch of s) {
+      if (ch === "\x07") {
+        if (!inTable) { splitOff(); inTable = true; }
+        else if (afterRow && buf.includes("\n")) { fmt(); splitOff(); }   // text between two tables
+        afterRow = false;
+        row.push(buf); buf = "";
+      } else if (ch === "\x08") {
+        if (buf && row.length === 0 && !afterRow) row.push(buf);
+        rows.push(row); row = []; buf = ""; afterRow = true;
+      } else buf += ch;
+    }
+    if (row.length) rows.push(row);
+    fmt();
+    return out + buf;
+  }
+  // Each cell ends with \x07 and each row with one more. Empty cells look the same as a
+  // row end, so the first row's cell count decides which is which.
+  function formatDocTables(s){
+    const segs = s.split("\x07");
+    if (segs.length === 1) return s;
+    let out = "", rows = [], row = [], cols = 0, cell, rowEndNext = false;
+    const flush = () => {
+      if (row.length) rows.push(row);
+      if (rows.length) out += rows.map(r => r.map(c => pyStrip(c).replace(/\n+/g, W_SEP)).join(" | ")).join("\n") + "\n";
+      rows = []; row = []; cols = 0;
+    };
+    const startTable = seg => { const p = seg.lastIndexOf("\n"); out += seg.slice(0, p + 1); return seg.slice(p + 1); };
+    cell = startTable(segs[0]);
+    for (let k = 1; k < segs.length; k++) {
+      const seg = segs[k], last = k === segs.length - 1;
+      if (rowEndNext) {                       // this mark ends the row
+        rows.push(row); row = []; rowEndNext = false;
+        if (!cols) cols = rows[0].length;
+        if (last) { flush(); out += seg; cell = null; }
+        else if (seg.includes("\n")) { flush(); cell = startTable(seg); }   // text after the table, then a new table
+        else cell = seg;
+      } else {                                // this mark ends a cell
+        row.push(cell);
+        if (seg === "" && !last && (!cols || row.length >= cols)) { rowEndNext = true; cell = null; }
+        else if (last) { flush(); out += seg; cell = null; }
+        else cell = seg;
+      }
+    }
+    if (row.length || rows.length) flush();
+    return out;
+  }
+
+  // Which cell marks end a table row: paragraphs flagged as "table row end" in the paragraph properties
+  const rowEnds = (() => {
+    const set = new Set();
+    const fcToCp = fc => {
+      for (const p of pieces) {
+        const per = p.compressed ? 1 : 2;
+        if (fc >= p.offset && fc < p.offset + (p.cpEnd - p.cpStart) * per) return p.cpStart + Math.floor((fc - p.offset) / per);
+      }
+      return null;
+    };
+    const hasRowEndFlag = (b, i, end) => {
+      while (i + 2 <= end) {
+        const op = u16(b, i); i += 2;
+        if ((op === 0x2417 || op === 0x244C) && b[i]) return true;
+        const spra = op >> 13;
+        i += spra === 2 || spra === 4 || spra === 5 ? 2 : spra === 3 ? 4 : spra === 7 ? 3
+          : spra === 6 ? (op === 0xD608 ? u16(b, i) + 1 : b[i] + 1) : 1;
+      }
+      return false;
+    };
+    try {
+      const [fc, lcb] = fcLcb(0x0102);
+      const count = (lcb - 4) / 8;
+      for (let k = 0; k < count; k++) {
+        const page = (u32(table, fc + (count + 1) * 4 + k * 4) & 0x3FFFFF) * 512;
+        if (page + 512 > wd.length) continue;
+        const crun = wd[page + 511];
+        for (let r = 0; r < crun; r++) {
+          const off = wd[page + (crun + 1) * 4 + r * 13] * 2;
+          if (!off) continue;
+          let q = page + off, cb = wd[q++], len;
+          if (cb === 0) { cb = wd[q++]; len = cb * 2; } else len = cb * 2 - 1;
+          if (hasRowEndFlag(wd, q + 2, q + len)) {
+            const cp = fcToCp(u32(wd, page + (r + 1) * 4) - 1);
+            if (cp != null) set.add(cp);
+          }
+        }
+      }
+    } catch { return null; }
+    return set.size ? set : null;
+  })();
+
+  const ccp = off => u32(wd, off);
+  const ccpText = ccp(0x4C), ccpFtn = ccp(0x50), ccpHdd = ccp(0x54), ccpMcr = ccp(0x58),
+    ccpAtn = ccp(0x5C), ccpEdn = ccp(0x60), ccpTxbx = ccp(0x64);
+  const ftnStart = ccpText, atnStart = ftnStart + ccpFtn + ccpHdd + ccpMcr,
+    ednStart = atnStart + ccpAtn, txbxStart = ednStart + ccpEdn;
+
+  // Footnote/endnote reference marks in the body get numbered in order
+  const fnRefs = new Set(plcPositions(0x00AA, 2).slice(0, -1));
+  const enRefs = new Set(plcPositions(0x020A, 2).slice(0, -1));
+  let fnCount = 0, enCount = 0;
+  const body = clean(textRange(0, ccpText), k => fnRefs.has(k) ? `[^${++fnCount}]` : enRefs.has(k) ? `[^e${++enCount}]` : "", 0);
+
+  function notes(txtOff, start, length, prefix){
+    if (!length) return [];
+    const cps = plcPositions(txtOff, 0);
+    const out = [];
+    for (let k = 0; k + 1 < cps.length; k++) {
+      const t = pyStrip(clean(textRange(start + cps[k], start + cps[k + 1]), null, start + cps[k]).replace(/\s+/g, " "));
+      if (t) out.push(`[^${prefix}${k + 1}] ${t}`);
+    }
+    return out;
+  }
+  const footnotes = notes(0x00B2, ftnStart, ccpFtn, "");
+  const endnotes = notes(0x0212, ednStart, ccpEdn, "e");
+
+  const comments = [];
+  if (ccpAtn) {
+    const cps = plcPositions(0x00C2, 0);
+    let authors = [], ibst = [];
+    try {
+      const [fcOwn, lcbOwn] = fcLcb(0x01BA);
+      for (let p = fcOwn; p < fcOwn + lcbOwn; ) { const cch = u16(table, p); authors.push(utf16.decode(table.subarray(p + 2, p + 2 + cch * 2))); p += 2 + cch * 2; }
+      const [fcRef, lcbRef] = fcLcb(0x00BA);
+      const nRef = (lcbRef - 4) / 34;
+      for (let k = 0; k < nRef; k++) ibst.push(u16(table, fcRef + (nRef + 1) * 4 + k * 30 + 20));
+    } catch { authors = []; }
+    for (let k = 0; k + 1 < cps.length; k++) {
+      const t = pyStrip(clean(textRange(atnStart + cps[k], atnStart + cps[k + 1])).replace(/\s+/g, " "));
+      if (t) comments.push(`- ${authors[ibst[k]] || "Comment"}: ${t}`);
+    }
+  }
+  const boxes = ccpTxbx ? clean(textRange(txbxStart, txbxStart + ccpTxbx), null, txbxStart).split("\n").map(pyStrip).filter(Boolean) : [];
+
+  const parts = [pyStrip(body.replace(/\n{3,}/g, "\n\n"))];
+  if (boxes.length) parts.push("[Text boxes]\n" + boxes.join("\n"));
+  if (footnotes.length) parts.push("[Footnotes]\n" + footnotes.join("\n"));
+  if (endnotes.length) parts.push("[Endnotes]\n" + endnotes.join("\n"));
+  if (comments.length) parts.push("[Comments]\n" + comments.join("\n"));
+  return parts.filter(Boolean).join("\n\n");
+}
+
 const SPECIAL_EXTRACTORS = {
   ".pdf": extractPdf,
-  ".docx": extractDocx, ".docm": extractDocx,
+  ".docx": extractDocx, ".docm": extractDocx, ".doc": extractDoc, ".dot": extractDoc,
   ".pptx": extractPptx, ".pptm": extractPptx,
   ".xlsx": extractSheet, ".xlsm": extractSheet, ".xlsb": extractSheet, ".xls": extractSheet, ".ods": extractSheet
 };
 // Formats with no reader here; dumping their raw bytes would only add junk
 const UNSUPPORTED_FORMATS = {
-  ".doc": "Old Word format; save it as .docx to include it",
   ".ppt": "Old PowerPoint format; save it as .pptx to include it",
   ".odt": "OpenDocument text; save it as .docx to include it",
   ".odp": "OpenDocument slides; save it as .pptx to include it",
@@ -825,7 +1053,9 @@ async function extractFileContent(entry, maxBytes){
     if (entry.file.size === 0) return { content: null, reason: "Empty file" };
     if (entry.file.size > maxBytes) return { content: null, reason: `Larger than ${pyFloat(maxBytes / 1048576)} MB` };
     try {
-      const text = pyStrip(await extractor(entry.file));
+      const result = await extractor(entry.file);
+      if (result === null) return extractPlainOrFallback(entry, maxBytes);   // e.g. a .doc that's really RTF or HTML
+      const text = pyStrip(result);
       if (text) return { content: text };
       return { content: null, reason: ext === ".pdf" ? "No text layer (scanned or image-only PDF)" : "No text found" };
     } catch (err) {
