@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Folder bundler</title>
-<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel, PowerPoint, RTF, OpenDocument, email and notebook files, skips binaries, shows the folder tree and what was skipped, and shows its size in tokens, lets you untick files, split it into parts, and copy or download the result. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
+<meta name="description" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel, PowerPoint, RTF, OpenDocument, email and notebook files, skips binaries, shows the folder tree and what was skipped, and shows its size in tokens, lets you untick files, split it into parts, and copy or download the result. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -2030,8 +2030,9 @@ function splitFile(b, budget, fmt){
     return { text, tokens: estTokens(text) };
   });
 }
-// Parts: never over PART_MAX tokens (fits the smallest common chat context, with room for the
-// conversation and for the estimate being off), and as even as possible so none sits near the limit.
+// Parts: never over PART_MAX tokens, so each fits the tightest paid reasoning mode (~128K of input)
+// even if the estimate runs 15% low and the app spends some input on its own instructions. Apps with
+// 1M windows take any part easily. As even as possible so none sits near the limit.
 const PART_MAX = 100000, PART_HEADING = 400;
 function packParts(fmt, treePart, blocks, stoppedNote, budget){
   const groups = [];
@@ -2207,7 +2208,7 @@ let debounce;
 const scheduleRebuild = ms => { clearTimeout(debounce); debounce = setTimeout(rebuild, ms); };
 
 /* ----- Results ----- */
-const COMFORTABLE = 100000, TOO_BIG = 200000;
+const FAST_MODE_INPUT = 15000, ONE_MILLION_SAFE = 900000;   // ~16K fast-mode input; 1M windows minus room to reply
 const PREVIEW_CHARS = 60000;
 function render({ included, skipped, fileCount }){
   el.result.hidden = false;
@@ -2217,27 +2218,28 @@ function render({ included, skipped, fileCount }){
   el.statSize.textContent = fmtBytes(state.bytes);
   el.statTokens.textContent = "≈ " + fmtTokens(state.tokens);
 
-  // How the size compares with what chat models can read
+  // What paid chat plans can read at once (December 2026): the largest windows are 1M tokens,
+  // the tightest reasoning modes take about 128K of input, and fast modes about 16K.
   el.sizeNote.replaceChildren();
   el.sizeNote.className = "size-note";
+  const splitLink = text => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "link"; b.textContent = text;
+    b.addEventListener("click", () => setSplitMode("parts", true));
+    return b;
+  };
   if (state.parts) {
-    el.sizeNote.textContent = `Paste or upload the parts in order, one per message. Each part says which part it is, so the chat can put them back together.`;
-  } else if (state.tokens > TOO_BIG) {
+    el.sizeNote.textContent = "Each part fits in any major chat app on a paid plan. Paste or upload them in order, one per message.";
+  } else if (state.tokens > ONE_MILLION_SAFE) {
     el.sizeNote.classList.add("bad");
-    el.sizeNote.append("Too large for most chat models to read at once. ");
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "link"; b.textContent = "Split it into parts";
-    b.addEventListener("click", () => setSplitMode("parts", true));
-    el.sizeNote.append(b, ", or untick folders you don’t need below.");
-  } else if (state.tokens > COMFORTABLE) {
+    el.sizeNote.append("Too large for any chat app to read at once. Untick folders you don’t need below, or ", splitLink("split it into parts"), ".");
+  } else if (state.tokens > PART_MAX) {
     el.sizeNote.classList.add("warn");
-    el.sizeNote.append("Near the limit of many chat models. If a chat says it’s too long, ");
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "link"; b.textContent = "split it into parts";
-    b.addEventListener("click", () => setSplitMode("parts", true));
-    el.sizeNote.append(b, " or untick files you don’t need.");
+    el.sizeNote.append("Fits as one file in chat apps with a million-token window. Some paid plans read less at once: ", splitLink("split it into parts"), " to use it there.");
+  } else if (state.tokens > FAST_MODE_INPUT) {
+    el.sizeNote.textContent = "Fits in any major chat app on a paid plan. Use a reasoning or thinking mode if your app has one; fast modes often read less.";
   } else {
-    el.sizeNote.textContent = "Fits comfortably in most chat models.";
+    el.sizeNote.textContent = "Fits in any major chat app.";
   }
 
   // Splitting only does anything once the bundle is bigger than one part

@@ -29,7 +29,15 @@ Files that were skipped (binaries, lock files, unreadable files) appear greyed o
 
 ### Size and tokens
 
-The page shows an estimated token count next to the size and says whether the bundle fits comfortably in most chat models, is near their limit, or is too large to read at once. Token counts are estimates (about 3.7 characters per token); exact counts vary by model.
+The page shows an estimated token count next to the size and says whether chat apps can read the bundle at once. It's tuned for paid plans, whose limits as of December 2026 are roughly:
+
+| Kind of model | Most it reads at once |
+| --- | --- |
+| Largest context windows (1M tokens) | about 900K tokens, leaving room to reply |
+| Tightest reasoning or thinking modes | about 128K tokens of input |
+| Fast modes | about 16K tokens of input |
+
+So a bundle up to about 100K tokens works in any major chat app on a paid plan (in a reasoning or thinking mode if the app has one), and one up to about 900K works as a single file in apps with a million-token window. Free plans read less. Token counts are estimates (about 3.7 characters per token); exact counts vary by model.
 
 ### One file or parts
 
@@ -37,7 +45,7 @@ When a bundle is bigger than about 100k tokens, an **Output** switch appears und
 
 Part sizes are chosen automatically:
 
-- **No part goes over about 100k tokens.** That fits the smallest context windows common in today's chat models, with room left for the conversation and for the token estimate being off.
+- **No part goes over about 100k tokens.** The tightest paid reasoning modes read about 128K tokens of input, and the page's estimate can run about 15% low, so 100K keeps every part under that limit. Apps with million-token windows read any part easily.
 - **Parts are as even as possible.** The page works out the fewest parts that stay under that limit, then aims each at an equal share, so a 250k-token bundle becomes three parts of about 85k rather than 100k, 100k, and 50k.
 - **Related files stay together.** Files go into parts in bundle order, and a part ends between files. A single file too large for one part is split into numbered sections at line breaks.
 
