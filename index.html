@@ -2101,9 +2101,9 @@ const FORMATS = {
     opener: (part, n) => `<folder_bundle root="${xmlAttr(root.name)}"${part ? ` part="${part}" of="${n}"` : ""}>\n` +
       (part ? `<note>This bundle is split into ${n} parts. This is part ${part}${part > 1 ? `; it continues from part ${part - 1}` : ""}${part < n ? `; part ${part + 1} follows` : ""}.</note>\n\n` : ""),
     tree: t => `<directory_structure>\n${t}\n</directory_structure>\n\n`,
-    file: (rel, content, sec, of) => `<file path="${xmlAttr(rel)}"${sec ? ` section="${sec}" of="${of}"` : ""}>\n${xmlBody(content)}\n</file>\n\n`,
+    file: (rel, content, sec, of) => `<file path="${xmlAttr(rel)}"${sec ? ` section="${sec}" of="${of}"` : ""}>\n${xmlBody(content)}\n<\/file>\n\n`,
     stopped: mb => `<note>Stopped here: the bundle reached its ${mb} MB size limit, so the remaining files aren’t included.</note>\n\n`,
-    closer: () => "</folder_bundle>\n"
+    closer: () => "<\/folder_bundle>\n"
   },
   plain: {
     opener: (part, n) => `FOLDER BUNDLE ROOT: ${root.name}${part ? ` (PART ${part} OF ${n})` : ""}\n${"=".repeat(80)}\n` +
@@ -2220,6 +2220,59 @@ function normalizeName(v){
 }
 const partName = (name, i, n) => name.replace(/(\.[^.]+)$/, `_part${i}of${n}$1`);
 
+/* ----- Reading files in parallel -----
+   Text, code and documents are read several at a time; PDFs and images go through a single lane
+   when OCR is on, since OCR is heavy and shares one engine. Reads run ahead of the bundling loop,
+   which still adds files in folder order, so the bundle comes out the same. */
+const READ_CONCURRENCY = 6;
+const inflight = new Map();   // cache key -> read in progress, shared across rebuilds so a file is never read twice at once
+function readOne(f, ck, maxFileBytes){
+  if (extractCache.has(ck)) return Promise.resolve(extractCache.get(ck));
+  if (!inflight.has(ck)) {
+    const p = Promise.resolve()
+      .then(() => extractFileContent(f, maxFileBytes))
+      .catch(() => ({ content: null, reason: "Couldn’t be read" }))
+      .then(r => { extractCache.set(ck, r); inflight.delete(ck); return r; });
+    inflight.set(ck, p);
+  }
+  return inflight.get(ck);
+}
+// Starts reading `items` ({ f, ck }) and returns a map of ck -> promise of the result,
+// or of null if the file wasn't read (Stop was pressed, or the build was replaced or halted).
+function startReads(items, my, maxFileBytes, ocr){
+  const results = new Map(), resolvers = new Map();
+  for (const it of items) results.set(it.ck, new Promise(res => resolvers.set(it.ck, res)));
+  const ctl = { results, halted: false };
+  const total = items.length;
+  let done = 0;
+  const heavy = [], light = [];
+  for (const it of items) {
+    const ext = pySuffix(it.f.name);
+    (ocr && (ext === ".pdf" || OCR_IMAGE_EXTENSIONS.has(ext)) ? heavy : light).push(it);
+  }
+  const shouldStop = () => {
+    if (cancelRequested) { readStopped = true; cancelRequested = false; }
+    return readStopped || ctl.halted || my !== runId;
+  };
+  const lane = async queue => {
+    while (queue.length) {
+      if (shouldStop()) break;
+      const it = queue.shift();
+      const r = await readOne(it.f, it.ck, maxFileBytes);
+      resolvers.get(it.ck)(r);
+      done++;
+      if (my === runId && !ctl.halted && !cancelRequested && !readStopped) {
+        setStatus(`Reading files… ${done.toLocaleString()} of ${total.toLocaleString()}`);
+        setProgress(done / total, `${done.toLocaleString()} of ${total.toLocaleString()} files`);
+      }
+    }
+    for (const it of queue.splice(0)) resolvers.get(it.ck)(null);   // never started
+  };
+  for (let i = 0; i < Math.min(READ_CONCURRENCY, light.length); i++) lane(light);
+  if (heavy.length) lane(heavy);
+  return ctl;
+}
+
 async function build(){
   if (!root) return;
   const my = ++runId;
@@ -2240,7 +2293,25 @@ async function build(){
   ocrImagesLeft = OCR_IMAGE_LIMIT;
   const blocks = [], skipped = [], info = new Map();
   const { files, skippedDirs } = walkOrder();
-  let readAny = false;
+
+  // Work out which files still need reading, then start reading them all in the background
+  const toRead = [];
+  for (const f of files) {
+    if (f.rel === S.outName || excluded.has(f.rel) || isIgnored(f.rel, false, f.parent)) continue;
+    if (S.skipNoise && noiseReason(f.name)) continue;
+    const ck = cacheKey(f, maxFileBytes, S.ocr);
+    if (!extractCache.has(ck)) toRead.push({ f, ck });
+  }
+  let reads = null;
+  if (toRead.length) {
+    if (cancelRequested) { readStopped = true; cancelRequested = false; }
+    if (!readStopped) {
+      showStop(true); startReading();
+      setStatus(`Reading files… 0 of ${toRead.length.toLocaleString()}`);
+      setProgress(0, `0 of ${toRead.length.toLocaleString()} files`);
+      reads = startReads(toRead, my, maxFileBytes, S.ocr);
+    }
+  }
 
   for (let k = 0; k < files.length; k++) {
     if (my !== runId) return;
@@ -2261,14 +2332,10 @@ async function build(){
 
     let r = extractCache.get(ck);
     if (!r) {
-      if (cancelRequested) { readStopped = true; cancelRequested = false; }
-      if (readStopped) { skip("Not read (reading was stopped)"); continue; }
-      if (!readAny) { readAny = true; showStop(true); startReading(); }
-      setStatus(`Reading files… ${k + 1} of ${files.length}`);
-      setProgress(k / files.length, `${(k + 1).toLocaleString()} of ${files.length.toLocaleString()} files`);
-      r = await extractFileContent(f, maxFileBytes);
-      extractCache.set(ck, r);
+      const pending = reads && reads.results.get(ck);
+      r = pending ? await pending : null;
       if (my !== runId) return;
+      if (!r) { skip("Not read (reading was stopped)"); continue; }
     }
     if (!r.content) { skip(r.reason || "Unreadable"); continue; }
 
@@ -2276,6 +2343,7 @@ async function build(){
     if (total + b.bytes > maxTotalBytes) {
       stoppedNote = fmt.stopped(pyFloat(S.maxTotalMb));
       stopped = true;
+      if (reads) reads.halted = true;   // nothing after this point goes in, so stop reading
       skip("Bundle size limit reached");
       continue;
     }
@@ -2290,6 +2358,7 @@ async function build(){
   if (S.split && tokens > PART_MAX) parts = splitIntoParts(fmt, treePart, blocks, stoppedNote, tokens);
   state = { output, parts, fileName: S.outName, tokens, bytes: utf8Length(output) };
   lastInfo = info;
+  cancelRequested = false;   // a Stop pressed as the last read finished shouldn't carry over to the next rebuild
   showStop(false);
   setProgress(null);
   render({ included: blocks.length, skipped: skippedDirs.concat(skipped), fileCount: skipped.length });
@@ -2350,7 +2419,7 @@ function showStop(on){
   else if (statusAction === "stop") { statusAction = null; el.statusBtn.hidden = true; }
 }
 el.statusBtn.addEventListener("click", () => {
-  if (statusAction === "stop") { cancelRequested = true; reading = false; statusAction = null; el.statusBtn.hidden = true; el.status.textContent = "Stopping after the current file…"; }
+  if (statusAction === "stop") { cancelRequested = true; reading = false; statusAction = null; el.statusBtn.hidden = true; el.status.textContent = "Stopping after the files being read now…"; }
   else if (statusAction === "resume") { readStopped = false; setStatus(""); rebuild(); }
 });
 function fmtBytes(n){
