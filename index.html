@@ -55,6 +55,8 @@ summary{cursor:pointer;font-weight:600;width:max-content;max-width:100%}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:12px}
 .fields label{display:flex;flex-direction:column;gap:4px;font-size:.875rem;color:var(--muted)}
 .fields input{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:8px 10px}
+.fields label.check{flex-direction:row;align-items:center;gap:10px;grid-column:1 / -1;font-size:.9375rem;color:var(--ink);cursor:pointer;width:max-content;max-width:100%}
+.fields label.check input{width:18px;height:18px;margin:0;padding:0;accent-color:var(--accent);cursor:pointer;flex:none}
 #result{margin-top:44px;border-top:2px solid var(--ink);padding-top:22px}
 #result[hidden]{display:none}
 .result-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px}
@@ -104,6 +106,10 @@ ul.skipped span{color:var(--muted)}
       </label>
       <label>Stop when the bundle reaches (MB)
         <input id="maxTotal" type="number" min="0.01" step="1" value="50">
+      </label>
+      <label class="check">
+        <input id="useGitignore" type="checkbox" checked>
+        Skip files and folders listed in .gitignore
       </label>
     </div>
   </details>
@@ -283,7 +289,9 @@ function matchesRule(targetRel, isDir, rule){
   if (fnmatch(name, pat) || fnmatch(rel, pat)) return true;
   return parts.some(p => fnmatch(p, pat));
 }
+let useGitignore = true;
 function isIgnored(targetRel, isDir, parentDir){
+  if (!useGitignore) return false;
   let ignored = false;
   for (const rule of rulesFor(parentDir)) if (matchesRule(targetRel, isDir, rule)) ignored = !rule.negated;
   return ignored;
@@ -891,7 +899,8 @@ function getSettings(){
   return {
     outName: normalizeName(el.outName.value),
     maxFileMb: maxFile > 0 ? maxFile : 10,
-    maxTotalMb: maxTotal > 0 ? maxTotal : 50
+    maxTotalMb: maxTotal > 0 ? maxTotal : 50,
+    gitignore: el.useGitignore.checked
   };
 }
 function normalizeName(v){
@@ -904,7 +913,8 @@ function normalizeName(v){
 async function build(){
   if (!root) return;
   const my = ++runId;
-  const { outName, maxFileMb, maxTotalMb } = getSettings();
+  const { outName, maxFileMb, maxTotalMb, gitignore } = getSettings();
+  useGitignore = gitignore;
   const maxFileBytes = Math.floor(maxFileMb * 1048576);
   const maxTotalBytes = Math.floor(maxTotalMb * 1048576);
 
@@ -953,7 +963,7 @@ async function build(){
 const $ = id => document.getElementById(id);
 const el = {
   drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("status"),
-  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"),
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), useGitignore: $("useGitignore"),
   result: $("result"), rootName: $("rootName"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
   statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"),
   tree: $("tree"), skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"),
@@ -1084,6 +1094,10 @@ let debounce;
   clearTimeout(debounce);
   debounce = setTimeout(() => { if (root) build().catch(err => setStatus(String(err), true)); }, 400);
 }));
+el.useGitignore.addEventListener("change", () => {
+  clearTimeout(debounce);
+  if (root) build().catch(err => setStatus(String(err), true));
+});
 
 /* ---------- Download ---------- */
 const hasClaude = !!(window.claude && typeof window.claude.use === "function");

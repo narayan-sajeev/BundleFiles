@@ -22,6 +22,7 @@ Everything runs in your browser. Your files are never uploaded; the page only lo
 - **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added).
 - **Skip files larger than (MB)**: skip individual raw files above this size (default `10`).
 - **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
+- **Skip files and folders listed in .gitignore**: on by default. Uncheck it to include ignored files; `.git`, `node_modules`, and the other always-skipped folders stay excluded either way.
 
 Changing a setting rebuilds the bundle immediately.
 
