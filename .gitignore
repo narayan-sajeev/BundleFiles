@@ -6,4 +6,4 @@ __pycache__/
 venv/
 env/
 llm_bundle.txt
-*_bundle.txt
+*.txt
