@@ -30,7 +30,7 @@ Files that were skipped (binaries, lock files, unreadable files) appear greyed o
 
 ### Size and tokens
 
-The page shows an estimated token count next to the size and says whether chat apps can read the bundle at once. It's tuned for paid plans, whose limits as of December 2026 are roughly:
+The summary line includes an estimated token count, and the message under it says whether chat apps can read the bundle at once. It's tuned for paid plans, whose limits as of December 2026 are roughly:
 
 | Kind of model | Most it reads at once |
 | --- | --- |
@@ -58,12 +58,20 @@ While files are being read, a **Stop** button appears next to the progress messa
 
 ### Settings
 
-Settings are remembered in this browser; **Reset to defaults** restores them.
+**Settings** sits under the drop zone until a folder is loaded, then moves into the list of options with the results. Settings are remembered in this browser; **Reset to defaults** restores them.
 
-- **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added). Parts are named like `llm_bundle_part1of3.txt`.
-- **Bundle format**: **XML tags** (default) wraps the tree in `<directory_structure>` and each file in `<file path="…">`, which LLMs parse most reliably. **Plain text markers** uses `===== FILE START: <path> =====` and `===== FILE END: <path> =====` lines instead.
+**Output**
+
+- **File name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added). Parts are named like `llm_bundle_part1of3.txt`.
+- **Format**: **XML tags** (default) wraps the tree in `<directory_structure>` and each file in `<file path="…">`, which LLMs parse most reliably. **Plain text markers** uses `===== FILE START: <path> =====` and `===== FILE END: <path> =====` lines instead.
+
+**Limits**
+
 - **Skip files larger than (MB)**: skip individual files above this size (default `10`).
 - **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
+
+**What to read**
+
 - **Skip files and folders listed in .gitignore**: on by default. Uncheck it to include ignored files; `.git`, `node_modules`, and the other always-skipped folders stay excluded either way.
 - **Skip lock files, minified code and source maps**: on by default. Skips files like `package-lock.json`, `yarn.lock`, `*.min.js`, and `*.js.map`, which are large and tell an LLM little.
 - **Read text from scanned PDFs and images (OCR)**: on by default, and runs only when needed: on PDF pages with no text layer and on `.png`, `.jpg`, `.webp`, `.bmp`, and `.gif` images. Icons and logos (images under about 300 px) are skipped, as are images where OCR finds no confident text. Uses [Tesseract.js](https://tesseract.projectnaptha.com/); the first use downloads about 10 MB (cached afterward), each page takes a few seconds, and OCR stops after 50 pages per PDF and 100 images per bundle. Text read this way is labeled `[Page 3, read by OCR]` or `[Text read from image by OCR]`. Uncheck it to skip images entirely.
@@ -77,7 +85,7 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
 ## How It Works
 
 1. **`.gitignore` matching**: loads `.gitignore` rules from the root and nested subdirectories (including `!` negations, anchored `/` patterns, and directory-only `/` suffixes), filtering matched files and folders from both the directory tree and content extraction. `.git`, `node_modules`, `.venv`, `venv`, `env`, `__pycache__`, `.idea`, `.vscode`, `.hg`, and `.svn` are always skipped.
-2. **Directory structure**: writes a visual tree of included folders and files near the top of the bundle, then each file's text wrapped in XML tags or plain text markers (see **Bundle format** above).
+2. **Directory structure**: writes a visual tree of included folders and files near the top of the bundle, then each file's text wrapped in XML tags or plain text markers (see **Format** under [Settings](#settings)).
 3. **Documents and data files**: pulls the text out of formats that aren't plain text (using [pdf.js](https://mozilla.github.io/pdf.js/), [JSZip](https://stuk.github.io/jszip/), and [SheetJS](https://sheetjs.com/), loaded only when needed):
 
    | Format | What's included |
@@ -95,7 +103,7 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
    | Spreadsheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`) | Every sheet as tab-separated rows, with values shown as formatted (`12.5%`, `$1,200`), dates as `YYYY-MM-DD`, and the formula itself when a cell has no saved result |
    | Jupyter notebooks (`.ipynb`) | Markdown cells, code cells, and text output; image output is omitted and long output is shortened |
 
-4. **Everything else**: decodes text-like files as UTF-8 with a Windows-1252 fallback, replaces inline base64 data (such as `data:image/png;base64,…` images) with a short placeholder like `[embedded image, 4 KB]`, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files. Every skipped file is listed on the page with the reason.
+4. **Everything else**: decodes text-like files as UTF-8 with a Windows-1252 fallback, replaces inline base64 data (such as `data:image/png;base64,…` images) with a short placeholder like `[embedded image, 4 KB]`, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files. Every skipped file is listed under **Skipped files** with the reason.
 
 ## Limitations
 
