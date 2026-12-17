@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Folder bundler</title>
-<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel and PowerPoint files and notebooks, skips binaries, shows the folder tree and what was skipped, and lets you download the combined .txt. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
+<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel, PowerPoint, RTF, OpenDocument, email and notebook files, skips binaries, shows the folder tree and what was skipped, and lets you download the combined .txt. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -83,7 +83,7 @@ ul.skipped span{color:var(--muted)}
 <body>
 <main>
   <h1>Folder bundler</h1>
-  <p class="lede">Packs a whole folder into one .txt file you can attach to an LLM chat. It follows .gitignore rules, pulls text from PDF, Word, Excel and PowerPoint files and Jupyter notebooks, and skips binaries. Everything runs in your browser; your files aren’t uploaded anywhere.</p>
+  <p class="lede">Packs a whole folder into one .txt file you can attach to an LLM chat. It follows .gitignore rules, pulls text from documents, slides, spreadsheets, emails and notebooks, and skips binaries. Everything runs in your browser; your files aren’t uploaded anywhere.</p>
 
   <section class="drop" id="drop" aria-labelledby="dropTitle">
     <p class="drop-title" id="dropTitle">Drop a folder here</p>
@@ -110,6 +110,10 @@ ul.skipped span{color:var(--muted)}
       <label class="check">
         <input id="useGitignore" type="checkbox" checked>
         Skip files and folders listed in .gitignore
+      </label>
+      <label class="check">
+        <input id="skipNoise" type="checkbox" checked>
+        Skip lock files, minified code and source maps
       </label>
     </div>
   </details>
@@ -745,18 +749,588 @@ async function extractIpynb(file){
   return parts.join("\n\n");
 }
 
+/* ----- Shared helpers for the formats below ----- */
+// Tables written as text with \x07 ending each cell and \x08 ending each row
+function formatMarkedTables(s){
+  let out = "", rows = [], row = [], buf = "", inTable = false, afterRow = false;
+  const fmt = () => { if (rows.length) out += rows.map(r => r.map(c => pyStrip(c).replace(/\n+/g, W_SEP)).join(" | ")).join("\n") + "\n"; rows = []; };
+  const splitOff = () => { const p = buf.lastIndexOf("\n"); out += buf.slice(0, p + 1); buf = buf.slice(p + 1); };
+  for (const ch of s) {
+    if (ch === "\x07") {
+      if (!inTable) { splitOff(); inTable = true; }
+      else if (afterRow && buf.includes("\n")) { fmt(); splitOff(); }   // text between two tables
+      afterRow = false;
+      row.push(buf); buf = "";
+    } else if (ch === "\x08") {
+      if (buf && row.length === 0 && !afterRow) row.push(buf);
+      rows.push(row); row = []; buf = ""; afterRow = true;
+    } else buf += ch;
+  }
+  if (row.length) rows.push(row);
+  fmt();
+  return out + buf;
+}
+const latin1 = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768)); return s; };
+const latin1Bytes = s => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xFF; return b; };
+function decodeCharset(bin, charset){
+  let dec;
+  try { dec = new TextDecoder((charset || "utf-8").trim().replace(/^["']|["']$/g, "")); }
+  catch { dec = new TextDecoder("utf-8"); }
+  return dec.decode(latin1Bytes(bin));
+}
+function htmlToText(html){
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script,style,head,title,noscript,template").forEach(e => e.remove());
+  doc.querySelectorAll("td,th").forEach(e => e.append(" | "));
+  doc.querySelectorAll("br").forEach(e => e.replaceWith("\n"));
+  doc.querySelectorAll("p,div,tr,li,h1,h2,h3,h4,h5,h6,table,blockquote,pre,section,article,header,footer").forEach(e => e.append("\n"));
+  const t = (doc.body ? doc.body.textContent : doc.documentElement.textContent) || "";
+  return t.replace(/\u00a0/g, " ").split("\n")
+    .map(l => l.replace(/[ \t]+/g, " ").replace(/(\s*\|\s*)+$/, "").trim())
+    .join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+const isCfb = b => b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0;
+async function readCfb(bytes){
+  await loadScript(LIBS.xlsx);
+  const CFB = window.XLSX.CFB;
+  const cfb = CFB.read(bytes, { type: "array" });
+  return {
+    cfb,
+    stream(name){ const e = CFB.find(cfb, name); return e && e.content && e.content.length ? Uint8Array.from(e.content) : null; }
+  };
+}
+
+/* ----- RTF ----- */
+const RTF_SKIP = new Set(["fonttbl","colortbl","stylesheet","info","pict","object","objdata","themedata","colorschememapping",
+  "latentstyles","datastore","xmlnstbl","listtable","listoverridetable","rsidtbl","generator","header","headerl","headerr",
+  "headerf","footer","footerl","footerr","footerf","fldinst","filetbl","revtbl","pgdsctbl","mmathPr","sp","sn","sv",
+  "atnid","atntime","atnref","atndate","shprslt","bkmkstart","bkmkend","nonshppict","blipuid","wgrffmtfilter","fchars","lchars","pnseclvl","pntext","listtext","template","userprops","docvar"]);
+const RTF_CHARS = { emdash: "—", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: " ", enspace: " ", qmspace: " " };
+function rtfToText(src){
+  const buffers = [""], noteIds = [], commentIds = [];
+  let state = { skip: false, star: false, html: false, uc: 1, buf: 0 };
+  const stack = [];
+  let ucSkip = 0, pending = [], codepage = "windows-1252", lastAuthor = null;
+  const hidden = () => state.skip || state.html;
+  const flush = () => {
+    if (!pending.length) return;
+    let t;
+    try { t = new TextDecoder(codepage).decode(new Uint8Array(pending)); } catch { t = new TextDecoder("windows-1252").decode(new Uint8Array(pending)); }
+    pending = [];
+    buffers[state.buf] += t;
+  };
+  const emit = t => { flush(); if (!hidden()) buffers[state.buf] += t; };
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const c = src[i];
+    if (c === "{") { flush(); stack.push({ ...state, star: false }); state.star = false; i++; continue; }
+    if (c === "}") { flush(); state = stack.pop() || state; i++; continue; }
+    if (c === "\r" || c === "\n") { i++; continue; }
+    if (c !== "\\") {
+      if (ucSkip > 0) ucSkip--; else emit(c);
+      i++; continue;
+    }
+    const nx = src[i + 1];
+    if (nx === "\\" || nx === "{" || nx === "}") { if (ucSkip > 0) ucSkip--; else emit(nx); i += 2; continue; }
+    if (nx === "'") {
+      if (ucSkip > 0) ucSkip--;
+      else if (!hidden()) pending.push(parseInt(src.substr(i + 2, 2), 16));
+      i += 4; continue;
+    }
+    if (nx === "*") { state.star = true; i += 2; continue; }
+    if (nx === "~") { emit(" "); i += 2; continue; }
+    if (nx === "_") { emit("-"); i += 2; continue; }
+    if (nx === "-") { i += 2; continue; }
+    if (nx === "\r" || nx === "\n") { emit("\n"); i += 2; continue; }
+    const m = /^([a-zA-Z]{1,32})(-?\d{1,10})? ?/.exec(src.slice(i + 1, i + 50));
+    if (!m) { i += 2; continue; }
+    i += 1 + m[0].length;
+    const word = m[1], num = m[2] != null ? parseInt(m[2], 10) : null;
+    if (word === "bin" && num) { i += num; continue; }
+    if (state.star) {   // \* marks an optional destination: keep only the ones we understand
+      state.star = false;
+      if (state.skip) continue;
+      if (word === "atnauthor") { flush(); buffers.push(""); state.buf = buffers.length - 1; lastAuthor = state.buf; continue; }
+      if (word === "annotation") { flush(); buffers.push(""); commentIds.push([buffers.length - 1, lastAuthor]); state.buf = buffers.length - 1; continue; }
+      if (word === "shpinst" || word === "shptxt") continue;
+      if (word !== "footnote") { state.skip = true; continue; }
+    }
+    if (word === "htmlrtf") { flush(); state.html = num !== 0; continue; }   // RTF-only copy of HTML content
+    if (word === "ansicpg" && num) {
+      codepage = "windows-" + num;
+      try { new TextDecoder(codepage); } catch { codepage = ({ 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5" })[num] || "windows-1252"; }
+      continue;
+    }
+    if (word === "u" && num != null) { emit(String.fromCharCode(num < 0 ? num + 65536 : num)); ucSkip = state.uc; continue; }
+    if (word === "uc" && num != null) { state.uc = num; continue; }
+    if (state.skip) continue;
+    if (RTF_SKIP.has(word)) { flush(); state.skip = true; continue; }
+    switch (word) {
+      case "par": case "line": case "sect": case "page": case "column": emit("\n"); break;
+      case "tab": emit("\t"); break;
+      case "cell": case "nestcell": emit("\x07"); break;
+      case "row": case "nestrow": emit("\x08"); break;
+      case "footnote":
+        flush(); buffers.push(""); noteIds.push(buffers.length - 1);
+        if (!state.html) buffers[state.buf] += `[^${noteIds.length}]`;
+        state.buf = buffers.length - 1; break;
+      default: if (RTF_CHARS[word]) emit(RTF_CHARS[word]);
+    }
+  }
+  flush();
+  const tidy = s => formatMarkedTables(s).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  const parts = [pyStrip(tidy(buffers[0]))];
+  const notes = noteIds.map((b, k) => { const t = pyStrip(buffers[b].replace(/\s+/g, " ")); return t ? `[^${k + 1}] ${t}` : null; }).filter(Boolean);
+  if (notes.length) parts.push("[Footnotes]\n" + notes.join("\n"));
+  const comments = commentIds.map(([b, a]) => {
+    const t = pyStrip(buffers[b].replace(/\s+/g, " "));
+    return t ? `- ${(a != null && pyStrip(buffers[a])) || "Comment"}: ${t}` : null;
+  }).filter(Boolean);
+  if (comments.length) parts.push("[Comments]\n" + comments.join("\n"));
+  return parts.filter(Boolean).join("\n\n");
+}
+async function extractRtf(file){
+  const s = latin1(new Uint8Array(await file.arrayBuffer()));
+  if (!/^\s*\{\\rtf/.test(s.slice(0, 64))) return null;   // not really RTF: read as plain text
+  return rtfToText(s);
+}
+
+/* ----- Email (.eml) ----- */
+function splitMime(str){
+  const m = str.match(/\r?\n\r?\n/);
+  const idx = m ? m.index : str.length;
+  const head = str.slice(0, idx).replace(/\r?\n[ \t]+/g, " ");
+  const headers = {};
+  for (const line of head.split(/\r?\n/)) {
+    const c = line.indexOf(":");
+    if (c > 0) { const k = line.slice(0, c).trim().toLowerCase(); if (!(k in headers)) headers[k] = line.slice(c + 1).trim(); }
+  }
+  return { headers, body: m ? str.slice(idx + m[0].length) : "" };
+}
+function decodeHeaderWords(s){
+  return (s || "")
+    .replace(/(=\?[^?]+\?[bBqQ]\?[^?]*\?=)\s+(?==\?)/g, "$1")
+    .replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (m, cs, enc, txt) => {
+      try {
+        const bin = enc.toUpperCase() === "B" ? atob(txt.replace(/[^A-Za-z0-9+/=]/g, ""))
+          : txt.replace(/_/g, " ").replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+        return decodeCharset(bin, cs.split("*")[0]);
+      } catch { return m; }
+    });
+}
+function mimeParam(h, name){
+  if (!h) return null;
+  const m = h.match(new RegExp("(?:^|;)\\s*" + name + "(\\*)?=\\s*(?:\"([^\"]*)\"|([^;]*))", "i"));
+  if (!m) return null;
+  let v = (m[2] ?? m[3] ?? "").trim();
+  if (m[1]) { const ext = v.match(/^([^']*)'[^']*'(.*)$/); if (ext) { try { v = decodeURIComponent(ext[2]); } catch {} } }
+  return decodeHeaderWords(v);
+}
+function decodeTransfer(body, enc){
+  enc = (enc || "").toLowerCase().trim();
+  if (enc === "base64") { try { return atob(body.replace(/[^A-Za-z0-9+/=]/g, "")); } catch { return ""; } }
+  if (enc === "quoted-printable") return body.replace(/=\r?\n/g, "").replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  return body;
+}
+function emailBlock(fields, attachments, texts){
+  const lines = fields.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
+  if (attachments.length) lines.push("Attachments: " + attachments.join(", "));
+  return [lines.join("\n"), ...texts].filter(Boolean).join("\n\n");
+}
+function renderEmail(str, depth){
+  const { headers, body } = splitMime(str);
+  const texts = [], attachments = [];
+  (function walk(h, b){
+    const ct = h["content-type"] || "text/plain";
+    const type = ct.split(";")[0].trim().toLowerCase();
+    const disp = (h["content-disposition"] || "").toLowerCase();
+    const fname = mimeParam(h["content-disposition"], "filename") || mimeParam(ct, "name");
+    if (type.startsWith("multipart/")) {
+      const boundary = mimeParam(ct, "boundary");
+      if (!boundary) return;
+      const parts = [];
+      for (const chunk of b.split("--" + boundary).slice(1)) {
+        if (chunk.startsWith("--")) break;
+        parts.push(splitMime(chunk.replace(/^[ \t]*\r?\n/, "")));
+      }
+      if (type === "multipart/alternative") {
+        const typeOf = p => (p.headers["content-type"] || "text/plain").toLowerCase();
+        const pick = parts.find(p => typeOf(p).startsWith("text/plain")) || parts.find(p => typeOf(p).startsWith("multipart/"))
+          || parts.find(p => typeOf(p).startsWith("text/html")) || parts[0];
+        if (pick) walk(pick.headers, pick.body);
+      } else for (const p of parts) walk(p.headers, p.body);
+      return;
+    }
+    if (disp.startsWith("attachment") || (fname && !type.startsWith("text/"))) {
+      if (fname || type !== "message/rfc822") attachments.push(fname || type);
+      if (type !== "message/rfc822") return;
+    }
+    const data = decodeTransfer(b, h["content-transfer-encoding"]);
+    if (type === "message/rfc822") { if (depth < 3) texts.push("[Attached email]\n" + renderEmail(data, depth + 1)); return; }
+    if (type === "text/plain" || type === "text/html") {
+      const t = decodeCharset(data, mimeParam(ct, "charset"));
+      const v = type === "text/html" ? htmlToText(t) : pyStrip(t.replace(/\r\n?/g, "\n"));
+      if (v) texts.push(v);
+    }
+  })(headers, body);
+  const f = k => decodeHeaderWords(headers[k.toLowerCase()] || "");
+  return emailBlock([["From", f("From")], ["To", f("To")], ["Cc", f("Cc")], ["Date", f("Date")], ["Subject", f("Subject")]], attachments, texts);
+}
+async function extractEml(file){
+  const s = latin1(new Uint8Array(await file.arrayBuffer()));
+  const { headers } = splitMime(s);
+  if (!headers["from"] && !headers["subject"] && !headers["content-type"]) return null;   // not an email after all
+  return renderEmail(s, 0);
+}
+
+/* ----- Outlook email (.msg) ----- */
+const RTF_PREBUF = "{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss \\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx";
+function decompressRtf(data){   // Outlook's compressed RTF (MS-OXRTFCP)
+  const rawSize = u32(data, 4), magic = u32(data, 8);
+  if (magic === 0x414C454D) return data.subarray(16, 16 + rawSize);
+  if (magic !== 0x75465A4C) throw new Error("Unknown RTF compression");
+  const dict = new Uint8Array(4096);
+  for (let k = 0; k < RTF_PREBUF.length; k++) dict[k] = RTF_PREBUF.charCodeAt(k);
+  let wp = RTF_PREBUF.length, ip = 16;
+  const out = [];
+  while (ip < data.length) {
+    const flags = data[ip++];
+    for (let b = 0; b < 8 && ip < data.length; b++) {
+      if (flags & (1 << b)) {
+        const v = (data[ip] << 8) | data[ip + 1]; ip += 2;
+        const off = v >> 4, len = (v & 0xF) + 2;
+        if (off === wp) return Uint8Array.from(out);
+        for (let k = 0; k < len; k++) { const ch = dict[(off + k) & 0xFFF]; out.push(ch); dict[wp] = ch; wp = (wp + 1) & 0xFFF; }
+      } else { const ch = data[ip++]; out.push(ch); dict[wp] = ch; wp = (wp + 1) & 0xFFF; }
+    }
+  }
+  return Uint8Array.from(out);
+}
+async function extractMsg(file){
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!isCfb(bytes)) throw new Error("Not an Outlook message");
+  const { cfb } = await readCfb(bytes);
+  const props = {}, attachments = [];
+  const utf16 = new TextDecoder("utf-16le"), ansi = new TextDecoder("windows-1252");
+  let propStream = null;
+  cfb.FullPaths.forEach((path, idx) => {
+    const content = cfb.FileIndex[idx] && cfb.FileIndex[idx].content;
+    if (!content || !content.length) return;
+    const parts = path.replace(/\/$/, "").split("/");
+    const name = parts[parts.length - 1];
+    if (parts.length === 2 && name === "__properties_version1.0") { propStream = Uint8Array.from(content); return; }
+    const m = /^__substg1\.0_([0-9A-F]{4})([0-9A-F]{4})$/i.exec(name);
+    if (!m) return;
+    const id = m[1].toUpperCase(), type = m[2].toUpperCase();
+    const data = Uint8Array.from(content);
+    if (parts.length === 2) props[id] = { type, data };
+    else if (parts.length === 3 && /^__attach_version1\.0_/i.test(parts[1]) && (id === "3707" || id === "3704") && type === "001F") {
+      attachments.push({ dir: parts[1], id, name: utf16.decode(data).replace(/\0+$/, "") });
+    }
+  });
+  if (!Object.keys(props).length) throw new Error("Not an Outlook message");
+  const str = id => {
+    const p = props[id];
+    if (!p) return "";
+    if (p.type === "001F") return utf16.decode(p.data).replace(/\0+$/, "");
+    if (p.type === "001E") return ansi.decode(p.data).replace(/\0+$/, "");
+    return "";
+  };
+  // Sent date lives in the fixed-size property table
+  let date = "";
+  if (propStream) {
+    for (let o = 32; o + 16 <= propStream.length; o += 16) {
+      const type = u16(propStream, o), id = u16(propStream, o + 2);
+      if (type === 0x0040 && (id === 0x0039 || id === 0x0E06)) {
+        const ms = (u32(propStream, o + 12) * 4294967296 + u32(propStream, o + 8)) / 10000 - 11644473600000;
+        const d = new Date(ms);
+        if (!isNaN(d)) { date = d.toISOString().replace("T", " ").slice(0, 16) + " UTC"; if (id === 0x0039) break; }
+      }
+    }
+  }
+  if (!date) { const hdr = str("007D").match(/^Date:\s*(.+)$/mi); if (hdr) date = hdr[1].trim(); }
+
+  const senderEmail = str("5D01") || (str("0C1F").includes("@") ? str("0C1F") : "");
+  const from = [str("0C1A"), senderEmail ? `<${senderEmail}>` : ""].filter(Boolean).join(" ");
+  let body = pyStrip(str("1000").replace(/\r\n?/g, "\n"));
+  if (!body && props["1013"]) {
+    const p = props["1013"];
+    const html = p.type === "001F" ? utf16.decode(p.data) : new TextDecoder("utf-8").decode(p.data);
+    body = htmlToText(html);
+  }
+  if (!body && props["1009"]) {
+    try { body = rtfToText(latin1(decompressRtf(props["1009"].data))); }
+    catch { body = "[The message body is stored in a format that couldn’t be read]"; }
+  }
+  const names = [];
+  const seen = new Set();
+  for (const a of attachments.sort((x, y) => (x.id === "3707" ? -1 : 1) - (y.id === "3707" ? -1 : 1))) {
+    if (!seen.has(a.dir) && a.name) { seen.add(a.dir); names.push(a.name); }
+  }
+  return emailBlock([["From", from], ["To", str("0E04")], ["Cc", str("0E03")], ["Date", date], ["Subject", str("0037")]], names, [body]);
+}
+
+/* ----- OpenDocument text and slides (.odt, .odp) ----- */
+const ODF_SKIP = new Set(["tracked-changes", "annotation", "annotation-end", "notes", "sequence-decls", "variable-decls",
+  "user-field-decls", "forms", "index-title-template", "table-of-content-source", "alphabetical-index-source",
+  "illustration-index-source", "user-index-source", "bibliography-source", "object-index-source", "table-index-source",
+  "image", "office:annotation"]);
+function odfInline(node, ctx, extra){
+  let s = "";
+  for (const n of node.childNodes) {
+    if (n.nodeType === 3) { s += n.nodeValue.replace(/[ \t\r\n]+/g, " "); continue; }
+    if (n.nodeType !== 1) continue;
+    switch (n.localName) {
+      case "s": s += " ".repeat(+(attr(n, "c") || 1)); break;
+      case "tab": s += "\t"; break;
+      case "line-break": s += "\n"; break;
+      case "note": {
+        const body = kid(n, "note-body");
+        const lines = [];
+        if (body) odfBlocks(body, ctx, lines, 0);
+        const isEnd = attr(n, "note-class") === "endnote";
+        const list = isEnd ? ctx.endnotes : ctx.notes;
+        list.push(pyStrip(lines.map(pyStrip).filter(Boolean).join(" ")));
+        s += `[^${isEnd ? "e" : ""}${list.length}]`;
+        break;
+      }
+      case "annotation": {
+        const lines = [];
+        let author = "";
+        for (const c of n.children) {
+          if (c.localName === "creator") author = c.textContent.trim();
+          else if (c.localName === "p" || c.localName === "list") odfBlocks({ children: [c] }, ctx, lines, 0);
+        }
+        const t = pyStrip(lines.map(pyStrip).filter(Boolean).join(" "));
+        if (t) ctx.comments.push(`- ${author || "Comment"}: ${t}`);
+        break;
+      }
+      case "note-citation": case "annotation-end": case "bookmark": case "bookmark-start": case "bookmark-end": break;
+      case "frame": case "text-box": case "a": case "span": case "ruby": case "ruby-base": case "meta": default:
+        if (n.localName === "frame" || n.localName === "custom-shape" || n.localName === "g") {
+          odfBlocks(n, ctx, extra, 0);   // text boxes and shapes become their own lines
+        } else s += odfInline(n, ctx, extra);
+    }
+  }
+  return s;
+}
+function odfRows(node, out){
+  for (const c of node.children) {
+    if (c.localName === "table-row") out.push(c);
+    else if (/^table-(rows|header-rows|row-group)$/.test(c.localName)) odfRows(c, out);
+  }
+  return out;
+}
+function odfBlocks(container, ctx, out, depth){
+  for (const n of container.children) {
+    const ln = n.localName;
+    if (ODF_SKIP.has(ln)) continue;
+    if (ln === "p" || ln === "h") {
+      const extra = [];
+      const t = odfInline(n, ctx, extra);
+      const level = ln === "h" ? +(attr(n, "outline-level") || 1) : 0;
+      if (pyStrip(t)) out.push((level ? "#".repeat(Math.min(level, 6)) + " " : "") + t);
+      out.push(...extra);
+    } else if (ln === "list") {
+      for (const item of n.children) {
+        if (item.localName !== "list-item" && item.localName !== "list-header") continue;
+        const lines = [];
+        for (const c of item.children) {
+          if (c.localName === "list") odfBlocks({ children: [c] }, ctx, lines, depth + 1);
+          else odfBlocks({ children: [c] }, ctx, lines, depth);
+        }
+        const indent = "  ".repeat(depth);
+        lines.forEach((l, k) => {
+          if (k === 0 && !/^\s*- /.test(l)) out.push(indent + "- " + l);
+          else out.push(/^\s*- /.test(l) ? l : indent + "  " + l);
+        });
+      }
+    } else if (ln === "table") {
+      out.push("");
+      for (const tr of odfRows(n, [])) {
+        const cells = [];
+        for (const tc of tr.children) {
+          if (tc.localName !== "table-cell" && tc.localName !== "covered-table-cell") continue;
+          const lines = [];
+          if (tc.localName === "table-cell") odfBlocks(tc, ctx, lines, 0);
+          const text = lines.map(pyStrip).filter(Boolean).join(W_SEP).replace(/\n/g, W_SEP);
+          const rep = Math.min(+(attr(tc, "number-columns-repeated") || 1), text ? 50 : 1);
+          for (let k = 0; k < rep; k++) cells.push(text);
+        }
+        while (cells.length && !cells[cells.length - 1]) cells.pop();
+        if (cells.length) out.push(cells.join(" | "));
+      }
+      out.push("");
+    } else if (n.children && n.children.length) {
+      odfBlocks(n, ctx, out, depth);   // sections, indexes, shapes, groups
+    }
+  }
+  return out;
+}
+function odfFinish(main, ctx){
+  const parts = [pyStrip(main.replace(/\n{3,}/g, "\n\n"))];
+  const list = (arr, p) => arr.map((t, k) => t ? `[^${p}${k + 1}] ${t}` : null).filter(Boolean);
+  const fn = list(ctx.notes, ""), en = list(ctx.endnotes, "e");
+  if (fn.length) parts.push("[Footnotes]\n" + fn.join("\n"));
+  if (en.length) parts.push("[Endnotes]\n" + en.join("\n"));
+  if (ctx.comments.length) parts.push("[Comments]\n" + ctx.comments.join("\n"));
+  return parts.filter(Boolean).join("\n\n");
+}
+async function odfContent(file){
+  const zip = await openZip(file);
+  const content = await zipXml(zip, "content.xml");
+  if (!content) throw new Error("Not an OpenDocument file (it may be password-protected)");
+  return content;
+}
+async function extractOdt(file){
+  const content = await odfContent(file);
+  const text = [...content.getElementsByTagName("*")].find(n => n.localName === "text" && (n.namespaceURI || "").includes(":office:"));
+  if (!text) throw new Error("No document body");
+  const ctx = { notes: [], endnotes: [], comments: [] };
+  const lines = odfBlocks(text, ctx, [], 0);
+  return odfFinish(lines.join("\n"), ctx);
+}
+async function extractOdp(file){
+  const content = await odfContent(file);
+  const pres = [...content.getElementsByTagName("*")].find(n => n.localName === "presentation" && (n.namespaceURI || "").includes(":office:"));
+  if (!pres) throw new Error("No presentation body");
+  const ctx = { notes: [], endnotes: [], comments: [] };
+  const blocks = [];
+  let anyText = false;
+  kids(pres, "page").forEach((page, i) => {
+    const lines = odfBlocks(page, ctx, [], 0).filter(l => pyStrip(l));
+    const notesEl = kid(page, "notes");
+    const notes = notesEl ? odfBlocks(notesEl, ctx, [], 0).filter(l => pyStrip(l) && pyStrip(l) !== "<number>") : [];
+    if (lines.length || notes.length) anyText = true;
+    let block = `[Slide ${i + 1}]`;
+    if (lines.length) block += "\n" + lines.join("\n");
+    if (notes.length) block += "\n[Speaker notes]\n" + notes.join("\n");
+    blocks.push(block);
+  });
+  return anyText ? odfFinish(blocks.join("\n\n"), ctx) : "";
+}
+
+/* ----- Old PowerPoint (.ppt, PowerPoint 97–2003) ----- */
+async function extractPpt(file){
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!isCfb(bytes)) throw new Error("Not a PowerPoint file");
+  const { stream } = await readCfb(bytes);
+  const doc = stream("PowerPoint Document");
+  if (!doc) throw new Error("Not a PowerPoint file");
+  const cu = stream("Current User");
+  if (cu && cu.length >= 20 && u32(cu, 12) === 0xF3D1C4DF) throw new Error("Presentation is encrypted (password)");
+  const utf16 = new TextDecoder("utf-16le"), cp1252 = new TextDecoder("windows-1252");
+  const rec = o => ({ verInst: u16(doc, o), type: u16(doc, o + 2), len: u32(doc, o + 4), start: o + 8 });
+  const children = r => {
+    const out = [];
+    for (let o = r.start, end = Math.min(r.start + r.len, doc.length); o + 8 <= end; ) { const c = rec(o); out.push(c); o = c.start + c.len; }
+    return out;
+  };
+  const atomText = c => c.type === 0x0FA0 ? utf16.decode(doc.subarray(c.start, c.start + c.len))
+    : c.type === 0x0FA8 ? cp1252.decode(doc.subarray(c.start, c.start + c.len)) : null;
+  const textAtoms = (r, out) => {
+    for (const c of children(r)) {
+      if ((c.verInst & 0xF) === 0xF) textAtoms(c, out);
+      else { const t = atomText(c); if (t != null) out.push(t); }
+    }
+    return out;
+  };
+  const tidy = arr => arr.flatMap(t => t.replace(/[\r\x0B]/g, "\n").split("\n")).map(pyStrip).filter(Boolean);
+
+  // Follow the edit history to find where each slide record lives
+  const persist = new Map();
+  let docRef = null;
+  try {
+    const edits = [];
+    let off = cu ? u32(cu, 16) : null;
+    for (let guard = 0; off != null && off + 8 <= doc.length && guard < 1000; guard++) {
+      const r = rec(off);
+      if (r.type !== 0x0FF5) break;
+      edits.push(r);
+      const prev = u32(doc, r.start + 8);
+      off = prev ? prev : null;
+    }
+    if (edits.length) docRef = u32(doc, edits[0].start + 16);
+    for (const e of edits.reverse()) {
+      const pd = rec(u32(doc, e.start + 12));
+      if (pd.type !== 0x1772) continue;
+      for (let o = pd.start, end = pd.start + pd.len; o + 4 <= end; ) {
+        const v = u32(doc, o); o += 4;
+        const id = v & 0xFFFFF, cnt = v >>> 20;
+        for (let k = 0; k < cnt; k++) { persist.set(id + k, u32(doc, o)); o += 4; }
+      }
+    }
+  } catch { persist.clear(); }
+
+  const docOff = docRef != null ? persist.get(docRef) : undefined;
+  if (docOff == null || rec(docOff).type !== 0x03E8) {
+    // Couldn't follow the structure: fall back to every text record outside the slide masters
+    const all = [];
+    (function scan(r){ for (const c of children(r)) { if (c.type === 0x03F8) continue; if ((c.verInst & 0xF) === 0xF) scan(c); else { const t = atomText(c); if (t != null) all.push(t); } } })({ start: 0, len: doc.length });
+    return tidy(all).join("\n");
+  }
+
+  const slideOrder = [], outline = new Map(), notesOutline = new Map(), notesById = new Map();
+  for (const c of children(rec(docOff))) {
+    if (c.type !== 0x0FF0) continue;
+    const instance = c.verInst >> 4;
+    if (instance !== 0 && instance !== 2) continue;
+    const target = instance === 0 ? outline : notesOutline;
+    let current = null;
+    for (const a of children(c)) {
+      if (a.type === 0x03F3) {
+        current = u32(doc, a.start);
+        if (instance === 0) slideOrder.push(current); else notesById.set(u32(doc, a.start + 12), current);
+        target.set(current, []);
+      }
+      else if (current != null) { const t = atomText(a); if (t != null) target.get(current).push(t); }
+    }
+  }
+  const blocks = [];
+  let anyText = false;
+  slideOrder.forEach((id, i) => {
+    let lines = tidy(outline.get(id) || []);
+    let notes = [];
+    const off = persist.get(id);
+    if (off != null && off + 8 <= doc.length) {
+      const slide = rec(off);
+      lines = lines.concat(tidy(textAtoms(slide, [])));
+      const atom = children(slide).find(c => c.type === 0x03EF);
+      if (atom) {
+        const notesPersist = notesById.get(u32(doc, atom.start + 16));   // notes are referenced by id, not location
+        if (notesPersist != null) {
+          notes = tidy(notesOutline.get(notesPersist) || []);
+          const noff = persist.get(notesPersist);
+          if (noff != null && noff + 8 <= doc.length) notes = notes.concat(tidy(textAtoms(rec(noff), [])));
+        }
+      }
+    }
+    lines = [...new Set(lines)];
+    lines = lines.filter(l => l !== "*");   // slide-number placeholders
+    notes = [...new Set(notes)].filter(l => !/^(\d+|\*)$/.test(l));
+    if (lines.length || notes.length) anyText = true;
+    let block = `[Slide ${i + 1}]`;
+    if (lines.length) block += "\n" + lines.join("\n");
+    if (notes.length) block += "\n[Speaker notes]\n" + notes.join("\n");
+    blocks.push(block);
+  });
+  return anyText ? blocks.join("\n\n") : "";
+}
+
 /* ----- Old Word (.doc, Word 97–2003) ----- */
 // Reads the text stories straight out of the binary file using the piece table.
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 async function extractDoc(file){
   const bytes = new Uint8Array(await file.arrayBuffer());
-  // Many ".doc" files are really RTF, HTML or text; let the plain-text reader take those
-  if (!(bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0)) return null;
-  await loadScript(LIBS.xlsx);
-  const CFB = window.XLSX.CFB;
-  const cfb = CFB.read(bytes, { type: "array" });
-  const stream = name => { const e = CFB.find(cfb, name); return e && e.content ? Uint8Array.from(e.content) : null; };
+  // Many ".doc" files are really RTF, HTML or text
+  if (!isCfb(bytes)) {
+    const head = latin1(bytes.subarray(0, 64));
+    if (/^\s*\{\\rtf/.test(head)) return rtfToText(latin1(bytes));
+    return null;   // let the plain-text reader take it
+  }
+  const { stream } = await readCfb(bytes);
   const wd = stream("WordDocument");
   if (!wd || u16(wd, 0) !== 0xA5EC) throw new Error("Not a Word document");
   const flags = u16(wd, 0x0A);
@@ -822,26 +1396,6 @@ async function extractDoc(file){
       }
     }
     return out.includes("\x08") ? formatMarkedTables(out) : formatDocTables(out);
-  }
-  // With Word's row-end marks known (\x08), cells end with \x07 and rows with \x08
-  function formatMarkedTables(s){
-    let out = "", rows = [], row = [], buf = "", inTable = false, afterRow = false;
-    const fmt = () => { if (rows.length) out += rows.map(r => r.map(c => pyStrip(c).replace(/\n+/g, W_SEP)).join(" | ")).join("\n") + "\n"; rows = []; };
-    const splitOff = () => { const p = buf.lastIndexOf("\n"); out += buf.slice(0, p + 1); buf = buf.slice(p + 1); };
-    for (const ch of s) {
-      if (ch === "\x07") {
-        if (!inTable) { splitOff(); inTable = true; }
-        else if (afterRow && buf.includes("\n")) { fmt(); splitOff(); }   // text between two tables
-        afterRow = false;
-        row.push(buf); buf = "";
-      } else if (ch === "\x08") {
-        if (buf && row.length === 0 && !afterRow) row.push(buf);
-        rows.push(row); row = []; buf = ""; afterRow = true;
-      } else buf += ch;
-    }
-    if (row.length) rows.push(row);
-    fmt();
-    return out + buf;
   }
   // Each cell ends with \x07 and each row with one more. Empty cells look the same as a
   // row end, so the first row's cell count decides which is which.
@@ -970,15 +1524,14 @@ async function extractDoc(file){
 
 const SPECIAL_EXTRACTORS = {
   ".pdf": extractPdf,
-  ".docx": extractDocx, ".docm": extractDocx, ".doc": extractDoc, ".dot": extractDoc,
+  ".docx": extractDocx, ".docm": extractDocx, ".doc": extractDoc, ".dot": extractDoc, ".rtf": extractRtf,
+  ".odt": extractOdt, ".odp": extractOdp, ".ppt": extractPpt, ".pps": extractPpt, ".pot": extractPpt,
+  ".eml": extractEml, ".msg": extractMsg,
   ".pptx": extractPptx, ".pptm": extractPptx,
   ".xlsx": extractSheet, ".xlsm": extractSheet, ".xlsb": extractSheet, ".xls": extractSheet, ".ods": extractSheet
 };
 // Formats with no reader here; dumping their raw bytes would only add junk
 const UNSUPPORTED_FORMATS = {
-  ".ppt": "Old PowerPoint format; save it as .pptx to include it",
-  ".odt": "OpenDocument text; save it as .docx to include it",
-  ".odp": "OpenDocument slides; save it as .pptx to include it",
   ".pages": "Pages file; export it as .docx or PDF to include it",
   ".key": "Keynote file; export it as .pptx or PDF to include it",
   ".numbers": "Numbers file; export it as .xlsx to include it",
@@ -1092,6 +1645,17 @@ function buildTree(outName){
   return lines.join("\n");
 }
 
+// Generated files that are large and tell an LLM little
+const LOCK_FILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
+  "poetry.lock", "Pipfile.lock", "uv.lock", "pdm.lock", "Cargo.lock", "composer.lock", "Gemfile.lock", "go.sum",
+  "flake.lock", "mix.lock", "pubspec.lock", "packages.lock.json", "Podfile.lock", "gradle.lockfile", "Package.resolved"]);
+function noiseReason(name){
+  if (LOCK_FILES.has(name)) return "Lock file";
+  if (/[.-]min\.(js|mjs|cjs|css)$/i.test(name)) return "Minified code";
+  if (/\.(js|mjs|cjs|css|ts)\.map$/i.test(name)) return "Source map";
+  return null;
+}
+
 function walkOrder(){
   // os.walk order: a folder's files (sorted), then each kept subfolder (sorted), depth first
   const files = [], skippedDirs = [];
@@ -1130,7 +1694,8 @@ function getSettings(){
     outName: normalizeName(el.outName.value),
     maxFileMb: maxFile > 0 ? maxFile : 10,
     maxTotalMb: maxTotal > 0 ? maxTotal : 50,
-    gitignore: el.useGitignore.checked
+    gitignore: el.useGitignore.checked,
+    skipNoise: el.skipNoise.checked
   };
 }
 function normalizeName(v){
@@ -1143,7 +1708,7 @@ function normalizeName(v){
 async function build(){
   if (!root) return;
   const my = ++runId;
-  const { outName, maxFileMb, maxTotalMb, gitignore } = getSettings();
+  const { outName, maxFileMb, maxTotalMb, gitignore, skipNoise } = getSettings();
   useGitignore = gitignore;
   const maxFileBytes = Math.floor(maxFileMb * 1048576);
   const maxTotalBytes = Math.floor(maxTotalMb * 1048576);
@@ -1162,6 +1727,8 @@ async function build(){
     if (k % 5 === 0) setStatus(`Reading files… ${k + 1} of ${files.length}`);
     if (f.rel === outName) { skipped.push({ rel: f.rel, reason: "Same name as the output file" }); continue; }
     if (isIgnored(f.rel, false, f.parent)) { skipped.push({ rel: f.rel, reason: "Matched .gitignore" }); continue; }
+    const noise = skipNoise ? noiseReason(f.name) : null;
+    if (noise) { skipped.push({ rel: f.rel, reason: noise }); continue; }
     if (stopped) { skipped.push({ rel: f.rel, reason: "Bundle size limit reached" }); continue; }
 
     const key = f.rel + "|" + maxFileBytes;
@@ -1193,7 +1760,7 @@ async function build(){
 const $ = id => document.getElementById(id);
 const el = {
   drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("status"),
-  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), useGitignore: $("useGitignore"),
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), useGitignore: $("useGitignore"), skipNoise: $("skipNoise"),
   result: $("result"), rootName: $("rootName"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
   statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"),
   tree: $("tree"), skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"),
@@ -1324,10 +1891,10 @@ let debounce;
   clearTimeout(debounce);
   debounce = setTimeout(() => { if (root) build().catch(err => setStatus(String(err), true)); }, 400);
 }));
-el.useGitignore.addEventListener("change", () => {
+[el.useGitignore, el.skipNoise].forEach(box => box.addEventListener("change", () => {
   clearTimeout(debounce);
   if (root) build().catch(err => setStatus(String(err), true));
-});
+}));
 
 /* ---------- Download ---------- */
 const hasClaude = !!(window.claude && typeof window.claude.use === "function");

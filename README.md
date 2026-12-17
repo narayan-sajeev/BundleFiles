@@ -22,6 +22,7 @@ Everything runs in your browser. Your files are never uploaded; the page only lo
 - **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added).
 - **Skip files larger than (MB)**: skip individual raw files above this size (default `10`).
 - **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
+- **Skip lock files, minified code and source maps**: on by default. Skips files like `package-lock.json`, `yarn.lock`, `*.min.js`, and `*.js.map`, which are large and tell an LLM little.
 - **Skip files and folders listed in .gitignore**: on by default. Uncheck it to include ignored files; `.git`, `node_modules`, and the other always-skipped folders stay excluded either way.
 
 Changing a setting rebuilds the bundle immediately.
@@ -41,7 +42,11 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
    | PDF (`.pdf`) | Text of every page |
    | Word (`.docx`, `.docm`) | Text in document order with headings as `#`, numbered and bulleted lists, tables as `a \| b \| c` rows, text boxes, headers, footers, footnotes, endnotes, and comments |
    | Old Word (`.doc`, `.dot`) | Body text, tables, text boxes, footnotes, endnotes, and comments (no headings or list numbering); `.doc` files that are really RTF or HTML are read as text |
+   | RTF (`.rtf`) | Text, tables, text boxes, footnotes, and comments, without the formatting codes |
+   | OpenDocument (`.odt`, `.odp`) | Text with headings, lists, tables, text boxes, footnotes, and comments; slides with speaker notes |
    | PowerPoint (`.pptx`, `.pptm`) | Each slide's text in order, including tables and SmartArt, plus speaker notes; hidden slides are labeled |
+   | Old PowerPoint (`.ppt`, `.pps`, `.pot`) | Each slide's text in order, plus speaker notes |
+   | Email (`.eml`, `.msg`) | Sender, recipients, date, subject, attachment names, and the message body (plain text preferred over HTML); forwarded emails are included |
    | Spreadsheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`) | Every sheet as tab-separated rows, with values shown as formatted (`12.5%`, `$1,200`), dates as `YYYY-MM-DD`, and the formula itself when a cell has no saved result |
    | Jupyter notebooks (`.ipynb`) | Markdown cells, code cells, and text output; image output is omitted and long output is shortened |
 
@@ -52,6 +57,7 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
 - Browsers don't expose a folder's absolute path, so the bundle header shows only the folder name.
 - Empty folders aren't visible when using **Choose folder** (they are with drag-and-drop).
 - Scanned or image-only PDFs have no text to extract (there's no OCR), and password-protected files can't be opened; both are skipped.
-- Old PowerPoint files (`.ppt`), Word 6/95 files, and non-Microsoft office formats (`.odt`, `.odp`, `.pages`, `.key`, `.numbers`) are skipped; save them as `.docx`, `.pptx`, `.xlsx`, or PDF to include them.
+- Word 6/95 files and Apple formats (`.pages`, `.key`, `.numbers`) are skipped; save them as `.docx`, `.pptx`, `.xlsx`, or PDF to include them.
+- Email attachments are listed by name but not opened.
 - Charts and images inside documents aren't described, only their text.
 - Combining many files into one bundle bypasses file-count limits, not LLM context-window limits, upload size caps, or prompt noise when irrelevant files are included.
