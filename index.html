@@ -33,7 +33,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 *,*::before,*::after{box-sizing:inherit}
 body{margin:0;background:var(--paper);color:var(--ink);
   font-family:"Archivo",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:16px;line-height:1.5}
-main{max-width:780px;margin:0 auto;padding:44px 20px 72px}
+main{max-width:780px;margin:0 auto;padding:44px 20px 56px}
 h1{font-size:clamp(2.25rem,7vw,3.5rem);font-stretch:68%;font-weight:800;letter-spacing:-.01em;line-height:.95;margin:0 0 14px}
 .lede{color:var(--muted);max-width:62ch;margin:0 0 28px}
 .drop{border:2px dashed var(--ink);border-radius:6px;padding:36px 28px;background:var(--surface);
@@ -129,6 +129,20 @@ ul.skipped span{color:var(--muted)}
 .empty{margin:0;padding:12px 16px;color:var(--muted);font-size:.875rem}
 @media (max-width:560px){ .frow .bar{display:none} .frow .fmeta{max-width:50%} .frow.sized .fmeta{min-width:0} }
 @media (prefers-reduced-motion:reduce){ .twist svg{transition:none} }
+.filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 8px}
+.filter-field{position:relative;flex:1 1 260px;max-width:420px}
+.filter-field input{width:100%;font:inherit;font-size:.875rem;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:7px 32px 7px 10px}
+.filter-field input::-webkit-search-cancel-button{display:none}
+.filter-field input:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.filter-clear{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:26px;height:26px;border:0;border-radius:3px;background:none;color:var(--muted);font-size:1.15rem;line-height:1;cursor:pointer}
+.filter-clear:hover{color:var(--ink)}
+.filter-clear:focus-visible{outline:2px solid var(--accent)}
+#bulkBtn{font-size:.875rem;font-weight:600}
+.frow.flat{padding-left:12px}
+.site-foot{max-width:780px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:.875rem}
+.site-foot p{margin:0;padding-top:18px;border-top:1px solid var(--line)}
+.site-foot a{color:var(--accent);text-underline-offset:2px}
+.site-foot a:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:2px}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style>
 </head>
@@ -218,6 +232,13 @@ ul.skipped span{color:var(--muted)}
         </div>
       </div>
       <p class="files-note" id="filesNote"></p>
+      <div class="filter-bar">
+        <div class="filter-field">
+          <input type="search" id="filterInput" placeholder="Filter files, e.g. test or .csv" aria-label="Filter files by path" autocomplete="off" spellcheck="false">
+          <button type="button" class="filter-clear" id="filterClear" aria-label="Clear filter" hidden>×</button>
+        </div>
+        <button type="button" class="link" id="bulkBtn" hidden></button>
+      </div>
       <div class="scroll files-list" id="filesList"></div>
     </section>
 
@@ -233,6 +254,9 @@ ul.skipped span{color:var(--muted)}
     </details>
   </section>
 </main>
+<footer class="site-foot">
+  <p>Free and open source. Your files never leave your browser; <a href="https://github.com/narayan-sajeev/BundleFiles">see the code on GitHub</a>.</p>
+</footer>
 
 <script>
 (() => {
@@ -2131,7 +2155,7 @@ const el = {
   result: $("result"), rootName: $("rootName"), actions: $("actions"), copyBtn: $("copyBtn"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
   statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"), statTokens: $("statTokens"),
   sizeNote: $("sizeNote"), parts: $("parts"), partsList: $("partsList"), dlAllBtn: $("dlAllBtn"), partsTitle: $("partsTitle"),
-  filesList: $("filesList"), filesNote: $("filesNote"), viewBtns: [...document.querySelectorAll("[data-view]")],
+  filesList: $("filesList"), filesNote: $("filesNote"), filterInput: $("filterInput"), filterClear: $("filterClear"), bulkBtn: $("bulkBtn"), viewBtns: [...document.querySelectorAll("[data-view]")],
   skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"), skippedList: $("skippedList"),
   preview: $("preview"), previewNote: $("previewNote")
 };
@@ -2339,7 +2363,8 @@ function refreshFilesPanel(){
     el.filesNote.append(b);
   } else el.filesNote.textContent = "Untick files or folders to leave them out of the bundle.";
 
-  if (filesView === "size") { renderSizeView(); return; }
+  refreshFilterBar();
+  if (filesView === "size" || filterQuery) { renderFlatView(); return; }
   const stats = dirStats();
   for (const { row, cb, meta, node } of rowRefs.values()) {
     if (node.type === "dir") {
@@ -2364,51 +2389,114 @@ function refreshFilesPanel(){
     }
   }
 }
-const SIZE_VIEW_ROWS = 300;
-function renderSizeView(){
+const FLAT_ROWS = 300;
+let filterQuery = "";
+const filterTerms = () => filterQuery.toLowerCase().split(/\s+/).filter(Boolean);
+const matchesFilter = (rel, terms) => { const l = rel.toLowerCase(); return terms.every(t => l.includes(t)); };
+function filterMatches(){
+  const terms = filterTerms();
+  return terms.length && model ? model.fileRels.filter(r => matchesFilter(r, terms)) : [];
+}
+// Flat list of files: biggest first (Largest view) or matching paths (while filtering in Folders view)
+function renderFlatView(){
   const focused = document.activeElement && document.activeElement.closest(".frow");
   const focusRel = focused ? focused.dataset.rel : null;
-  const rows = [];
+  const terms = filterTerms();
+  const bySize = filesView === "size";
   let total = 0;
-  for (const [rel, i] of lastInfo) {
-    if (i.bytes == null) continue;
-    rows.push({ rel, ...i });
-    if (i.status === "included") total += i.bytes;
+  for (const i of lastInfo.values()) if (i.status === "included") total += i.bytes;
+  let rows;
+  if (bySize) {
+    rows = [];
+    for (const [rel, i] of lastInfo) if (i.bytes != null && (!terms.length || matchesFilter(rel, terms))) rows.push({ rel, ...i });
+    rows.sort((a, b) => b.bytes - a.bytes || cmp(a.rel, b.rel));   // stable order whether ticked or not
+  } else {
+    rows = filterMatches().map(rel => ({ rel, ...(lastInfo.get(rel) || {}) }));
+    rows.sort((a, b) => cmp(a.rel.toLowerCase(), b.rel.toLowerCase()));
   }
-  rows.sort((a, b) => b.bytes - a.bytes || cmp(a.rel, b.rel));   // stable order whether ticked or not
   el.filesList.replaceChildren();
   rowRefs.clear();
-  if (!rows.length) { el.filesList.innerHTML = '<p class="empty">No readable files yet.</p>'; return; }
-  for (const r of rows.slice(0, SIZE_VIEW_ROWS)) {
+  if (!rows.length) {
+    el.filesList.innerHTML = `<p class="empty">${terms.length ? "No files match." : "No readable files yet."}</p>`;
+    return;
+  }
+  for (const r of rows.slice(0, FLAT_ROWS)) {
+    const off = excluded.has(r.rel);
     const row = document.createElement("div");
-    row.className = "frow file sized" + (r.status === "unticked" ? " off" : "");
+    row.className = "frow file flat" + (bySize ? " sized" : "") + (off ? " off" : "") + (r.status === "skipped" ? " skip" : "");
     row.dataset.rel = r.rel; row.dataset.type = "file";
     const label = document.createElement("label");
     const cb = document.createElement("input");
-    cb.type = "checkbox"; cb.checked = r.status !== "unticked";
+    cb.type = "checkbox"; cb.checked = !off;
     const nm = document.createElement("span");
     nm.className = "nm"; nm.textContent = r.rel;
     label.append(cb, nm);
-    const bar = document.createElement("span");
-    bar.className = "bar";
-    const fill = document.createElement("i");
-    fill.style.width = (r.status === "included" && total ? Math.max(1, 100 * r.bytes / total) : 0) + "%";
-    bar.append(fill);
+    row.append(label);
+    if (bySize) {
+      const bar = document.createElement("span");
+      bar.className = "bar";
+      const fill = document.createElement("i");
+      fill.style.width = (r.status === "included" && total ? Math.max(1, 100 * r.bytes / total) : 0) + "%";
+      bar.append(fill);
+      row.append(bar);
+    }
     const meta = document.createElement("span");
-    meta.className = "fmeta";
-    meta.textContent = r.status === "unticked" ? `${fmtBytes(r.bytes)} · unticked`
-      : `${fmtBytes(r.bytes)} · ${fmtTokens(r.tokens)} tokens · ${total ? Math.round(100 * r.bytes / total) : 0}%`;
-    row.append(label, bar, meta);
+    meta.className = "fmeta" + (r.status === "skipped" ? " reason" : "");
+    meta.textContent = off ? (r.bytes != null ? `${fmtBytes(r.bytes)} · unticked` : "Unticked")
+      : r.status === "included" ? `${fmtBytes(r.bytes)} · ${fmtTokens(r.tokens)} tokens` + (bySize ? ` · ${total ? Math.round(100 * r.bytes / total) : 0}%` : "")
+      : r.status === "skipped" ? r.reason : "";
+    row.append(meta);
     el.filesList.append(row);
     if (r.rel === focusRel) cb.focus();
   }
-  if (rows.length > SIZE_VIEW_ROWS) {
+  if (rows.length > FLAT_ROWS) {
     const more = document.createElement("p");
     more.className = "empty";
-    more.textContent = `Showing the ${SIZE_VIEW_ROWS} largest of ${rows.length.toLocaleString()} files.`;
+    more.textContent = `Showing ${FLAT_ROWS} of ${rows.length.toLocaleString()} files.` + (terms.length ? " Type more to narrow it down." : "");
     el.filesList.append(more);
   }
 }
+function refreshFilterBar(){
+  const matches = filterMatches();
+  el.bulkBtn.hidden = !matches.length;
+  if (matches.length) {
+    const allOff = matches.every(r => excluded.has(r));
+    const n = matches.length.toLocaleString();
+    el.bulkBtn.textContent = allOff ? `Tick all ${n} matches` : `Untick all ${n} matches`;
+    el.bulkBtn.dataset.mode = allOff ? "tick" : "untick";
+  }
+  el.filterClear.hidden = !filterQuery;
+}
+let filterTimer;
+el.filterInput.addEventListener("input", () => {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => {
+    const was = filterQuery;
+    filterQuery = el.filterInput.value.trim();
+    if (!filterQuery && was && filesView === "tree") renderFilesPanel();   // back to the tree
+    refreshFilesPanel();
+  }, 120);
+});
+el.filterInput.addEventListener("keydown", e => {
+  if (e.key === "Escape" && el.filterInput.value) { e.preventDefault(); clearFilter(); }
+});
+function clearFilter(){
+  el.filterInput.value = "";
+  filterQuery = "";
+  if (filesView === "tree") renderFilesPanel();
+  refreshFilesPanel();
+  el.filterInput.focus();
+}
+el.filterClear.addEventListener("click", clearFilter);
+el.bulkBtn.addEventListener("click", () => {
+  const matches = filterMatches();
+  const tick = el.bulkBtn.dataset.mode === "tick";
+  for (const r of matches) tick ? excluded.delete(r) : excluded.add(r);
+  restoredCount = 0;
+  saveExclusions();
+  refreshFilesPanel();
+  scheduleRebuild(150);
+});
 el.filesList.addEventListener("change", e => {
   const cb = e.target.closest("input[type=checkbox]");
   if (!cb) return;
@@ -2420,7 +2508,8 @@ el.filesList.addEventListener("change", e => {
   } else cb.checked ? excluded.delete(rel) : excluded.add(rel);
   restoredCount = 0;
   saveExclusions();
-  if (filesView === "tree") refreshFilesPanel();   // instant feedback; sizes update after the rebuild
+  if (filesView === "tree" && !filterQuery) refreshFilesPanel();   // instant feedback; sizes update after the rebuild
+  else refreshFilterBar();
   scheduleRebuild(150);
 });
 el.filesList.addEventListener("click", e => {
@@ -2441,7 +2530,7 @@ el.filesList.addEventListener("click", e => {
 el.viewBtns.forEach(b => b.addEventListener("click", () => {
   filesView = b.dataset.view;
   el.viewBtns.forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  if (filesView === "tree") renderFilesPanel();
+  if (filesView === "tree" && !filterQuery) renderFilesPanel();
   refreshFilesPanel();
 }));
 
@@ -2574,6 +2663,7 @@ async function afterLoad(){
   model = null; modelKey = ""; lastInfo = new Map();
   cancelRequested = false; readStopped = false;
   filesView = "tree";
+  filterQuery = ""; el.filterInput.value = "";
   el.viewBtns.forEach(x => x.setAttribute("aria-pressed", String(x.dataset.view === "tree")));
   const saved = (readStore().unticked || {})[root.name] || [];
   excluded = new Set(saved);

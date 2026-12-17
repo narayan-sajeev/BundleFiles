@@ -23,6 +23,7 @@ The **Files** panel lists everything in the folder with a checkbox. Untick a fil
 
 - **Folders** view shows the folder tree, with each folder's total size and token count.
 - **Largest** view lists files from biggest to smallest, with each file's share of the bundle, so you can spot what's taking up space.
+- **Filter** narrows the list to files whose path contains what you type (several words must all match, so `src .test` finds test files under `src`). **Untick all matches** removes them in one click; **Tick all matches** puts them back. Press Escape to clear the filter.
 
 Files that were skipped (binaries, lock files, unreadable files) appear greyed out with the reason. Your unticked files are remembered per folder in this browser, so bundling the same folder again keeps your choices; **Tick all** resets them.
 
