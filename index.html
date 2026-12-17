@@ -63,7 +63,7 @@ summary{cursor:pointer;font-weight:600;width:max-content;max-width:100%}
 #result[hidden]{display:none}
 .result-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px}
 h2{font-size:clamp(1.6rem,5vw,2.25rem);font-stretch:65%;font-weight:700;line-height:1;margin:0;word-break:break-word}
-.stats{display:flex;flex-wrap:wrap;gap:28px;margin:18px 0 20px;padding:0}
+.stats{display:flex;flex-wrap:wrap;gap:28px;margin:18px 0 16px;padding:0}
 .stats div{display:flex;flex-direction:column}
 .stats dt{font-size:.8125rem;color:var(--muted)}
 .stats dd{margin:0;font-size:1.5rem;font-weight:700;font-stretch:80%;font-variant-numeric:tabular-nums}
@@ -87,11 +87,14 @@ ul.skipped span{color:var(--muted)}
 .status .link{margin-left:6px}
 .btn.small{padding:6px 12px;font-size:.875rem}
 .btn.done,.btn.done:hover{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
-.size-note{margin:-12px 0 4px;font-size:.9375rem;color:var(--muted)}
+.size-note{margin:0 0 4px;font-size:.9375rem;color:var(--muted)}
 .size-note.warn{color:var(--warn)}
 .size-note.bad{color:var(--warn);font-weight:600}
 .size-note .link{font-weight:600}
-.parts{margin-top:22px}
+.output-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px}
+.output-row[hidden]{display:none}
+.output-label{font-size:.8125rem;color:var(--muted)}
+.parts{margin-top:6px}
 .parts-head,.files-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:28px 0 10px}
 .parts-head h3,.files-head h3{margin:0}
 .parts-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:4px;background:var(--surface)}
@@ -173,9 +176,6 @@ ul.skipped span{color:var(--muted)}
           <option value="plain">Plain text markers</option>
         </select>
       </label>
-      <label>Split into parts of up to (tokens)
-        <input id="partTokens" type="number" min="1000" step="1000" placeholder="Off" inputmode="numeric">
-      </label>
       <label>Skip files larger than (MB)
         <input id="maxFile" type="number" min="0.01" step="0.5" value="10">
       </label>
@@ -213,12 +213,18 @@ ul.skipped span{color:var(--muted)}
       <div><dt>Size</dt><dd id="statSize">0</dd></div>
       <div><dt>Tokens</dt><dd id="statTokens">0</dd></div>
     </dl>
+    <div class="output-row" id="outputRow" hidden>
+      <span class="output-label" id="outputLabel">Output</span>
+      <div class="seg" role="group" aria-labelledby="outputLabel">
+        <button type="button" data-mode="one" aria-pressed="true">One file</button>
+        <button type="button" data-mode="parts" aria-pressed="false">Split into parts</button>
+      </div>
+    </div>
     <p class="size-note" id="sizeNote"></p>
 
     <section class="parts" id="parts" hidden aria-labelledby="partsTitle">
       <div class="parts-head">
         <h3 id="partsTitle">Parts</h3>
-        <button class="btn small" id="dlAllBtn" type="button">Download all</button>
       </div>
       <ol class="parts-list" id="partsList"></ol>
     </section>
@@ -2024,8 +2030,10 @@ function splitFile(b, budget, fmt){
     return { text, tokens: estTokens(text) };
   });
 }
-function splitIntoParts(fmt, treePart, blocks, stoppedNote, limit){
-  const budget = Math.max(500, limit - 400);   // room for each part’s heading
+// Parts: never over PART_MAX tokens (fits the smallest common chat context, with room for the
+// conversation and for the estimate being off), and as even as possible so none sits near the limit.
+const PART_MAX = 100000, PART_HEADING = 400;
+function packParts(fmt, treePart, blocks, stoppedNote, budget){
   const groups = [];
   let cur = { texts: [treePart], tokens: estTokens(treePart) };
   const flush = () => { groups.push(cur); cur = { texts: [], tokens: 0 }; };
@@ -2039,6 +2047,16 @@ function splitIntoParts(fmt, treePart, blocks, stoppedNote, limit){
   }
   if (stoppedNote) add(stoppedNote, estTokens(stoppedNote));
   if (cur.texts.length) flush();
+  return groups;
+}
+function splitIntoParts(fmt, treePart, blocks, stoppedNote, total){
+  const max = PART_MAX - PART_HEADING;
+  const fewest = Math.ceil(total / max);
+  // Aim every part at an equal share; fall back to filling parts to the limit if file
+  // boundaries would make the even version need extra parts.
+  const even = packParts(fmt, treePart, blocks, stoppedNote, Math.min(max, Math.ceil(total / fewest * 1.06)));
+  const full = even.length > fewest ? packParts(fmt, treePart, blocks, stoppedNote, max) : null;
+  const groups = full && full.length < even.length ? full : even;
   const n = groups.length;
   return groups.map((g, i) => {
     const text = fmt.opener(i + 1, n) + g.texts.join("") + fmt.closer();
@@ -2046,17 +2064,17 @@ function splitIntoParts(fmt, treePart, blocks, stoppedNote, limit){
   });
 }
 
-const DEFAULTS = { outName: "llm_bundle.txt", maxFile: "10", maxTotal: "50", format: "xml", partTokens: "", gitignore: true, skipNoise: true, ocr: true };
+const DEFAULTS = { outName: "llm_bundle.txt", maxFile: "10", maxTotal: "50", format: "xml", splitMode: "one", gitignore: true, skipNoise: true, ocr: true };
+let splitMode = "one";
 function getSettings(){
   const maxFile = parseFloat(el.maxFile.value);
   const maxTotal = parseFloat(el.maxTotal.value);
-  const part = parseInt(el.partTokens.value, 10);
   return {
     outName: normalizeName(el.outName.value),
     maxFileMb: maxFile > 0 ? maxFile : 10,
     maxTotalMb: maxTotal > 0 ? maxTotal : 50,
     format: FORMATS[el.format.value] ? el.format.value : "xml",
-    partTokens: part >= 1000 ? part : 0,
+    split: splitMode === "parts",
     gitignore: el.useGitignore.checked,
     skipNoise: el.skipNoise.checked,
     ocr: el.useOcr.checked
@@ -2136,7 +2154,7 @@ async function build(){
   const output = fmt.opener(0, 0) + treePart + blocks.map(b => b.text).join("") + stoppedNote + fmt.closer();
   const tokens = estTokens(output);
   let parts = null;
-  if (S.partTokens && tokens > S.partTokens) parts = splitIntoParts(fmt, treePart, blocks, stoppedNote, S.partTokens);
+  if (S.split && tokens > PART_MAX) parts = splitIntoParts(fmt, treePart, blocks, stoppedNote, tokens);
   state = { output, parts, fileName: S.outName, tokens, bytes: utf8Length(output) };
   lastInfo = info;
   showStop(false);
@@ -2150,11 +2168,11 @@ async function build(){
 const $ = id => document.getElementById(id);
 const el = {
   drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("statusText"), statusBtn: $("statusBtn"),
-  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), partTokens: $("partTokens"),
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), outputRow: $("outputRow"), modeBtns: [...document.querySelectorAll("[data-mode]")],
   useGitignore: $("useGitignore"), skipNoise: $("skipNoise"), useOcr: $("useOcr"), resetSettings: $("resetSettings"),
   result: $("result"), rootName: $("rootName"), actions: $("actions"), copyBtn: $("copyBtn"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
   statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"), statTokens: $("statTokens"),
-  sizeNote: $("sizeNote"), parts: $("parts"), partsList: $("partsList"), dlAllBtn: $("dlAllBtn"), partsTitle: $("partsTitle"),
+  sizeNote: $("sizeNote"), parts: $("parts"), partsList: $("partsList"), partsTitle: $("partsTitle"),
   filesList: $("filesList"), filesNote: $("filesNote"), filterInput: $("filterInput"), filterClear: $("filterClear"), bulkBtn: $("bulkBtn"), viewBtns: [...document.querySelectorAll("[data-view]")],
   skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"), skippedList: $("skippedList"),
   preview: $("preview"), previewNote: $("previewNote")
@@ -2189,7 +2207,7 @@ let debounce;
 const scheduleRebuild = ms => { clearTimeout(debounce); debounce = setTimeout(rebuild, ms); };
 
 /* ----- Results ----- */
-const COMFORTABLE = 100000, TOO_BIG = 200000, SUGGESTED_PART = 100000;
+const COMFORTABLE = 100000, TOO_BIG = 200000;
 const PREVIEW_CHARS = 60000;
 function render({ included, skipped, fileCount }){
   el.result.hidden = false;
@@ -2203,28 +2221,37 @@ function render({ included, skipped, fileCount }){
   el.sizeNote.replaceChildren();
   el.sizeNote.className = "size-note";
   if (state.parts) {
-    el.sizeNote.textContent = `Split into ${state.parts.length} parts of up to ${fmtTokens(getSettings().partTokens)} tokens. Paste or upload them in order.`;
+    el.sizeNote.textContent = `Paste or upload the parts in order, one per message. Each part says which part it is, so the chat can put them back together.`;
   } else if (state.tokens > TOO_BIG) {
     el.sizeNote.classList.add("bad");
-    el.sizeNote.append("Too large for most chat models to read at once. Untick folders you don’t need below, or ");
+    el.sizeNote.append("Too large for most chat models to read at once. ");
     const b = document.createElement("button");
-    b.type = "button"; b.className = "link"; b.textContent = "split it into parts";
-    b.addEventListener("click", () => { el.partTokens.value = SUGGESTED_PART; saveSettings(); rebuild(); });
-    el.sizeNote.append(b, ".");
+    b.type = "button"; b.className = "link"; b.textContent = "Split it into parts";
+    b.addEventListener("click", () => setSplitMode("parts", true));
+    el.sizeNote.append(b, ", or untick folders you don’t need below.");
   } else if (state.tokens > COMFORTABLE) {
     el.sizeNote.classList.add("warn");
-    el.sizeNote.textContent = "Near the limit of many chat models. If a chat says it’s too long, untick files you don’t need.";
+    el.sizeNote.append("Near the limit of many chat models. If a chat says it’s too long, ");
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "link"; b.textContent = "split it into parts";
+    b.addEventListener("click", () => setSplitMode("parts", true));
+    el.sizeNote.append(b, " or untick files you don’t need.");
   } else {
     el.sizeNote.textContent = "Fits comfortably in most chat models.";
   }
 
+  // Splitting only does anything once the bundle is bigger than one part
+  el.outputRow.hidden = state.tokens <= PART_MAX;
+
   // One bundle, or a list of parts
   const parts = state.parts;
-  el.copyBtn.hidden = el.dlBtn.hidden = !!parts;
+  el.copyBtn.hidden = !!parts;
   el.parts.hidden = !parts;
-  el.dlBtn.textContent = "Download";
+  el.dlBtn.textContent = parts ? `Download all ${parts.length} parts` : "Download";
+  el.dlBtn.classList.toggle("primary", !!parts);
   if (parts) {
-    el.partsTitle.textContent = `${parts.length} parts`;
+    const avg = Math.round(parts.reduce((t, p) => t + p.tokens, 0) / parts.length);
+    el.partsTitle.textContent = `${parts.length} parts of about ${fmtTokens(avg)} tokens each`;
     el.partsList.replaceChildren(...parts.map((p, i) => {
       const li = document.createElement("li");
       const name = document.createElement("span");
@@ -2562,15 +2589,26 @@ function download(name, text){
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 el.copyBtn.addEventListener("click", () => { if (state.output) copyText(state.output, el.copyBtn); });
-el.dlBtn.addEventListener("click", () => { if (state.output) download(state.fileName, state.output); });
-el.dlAllBtn.addEventListener("click", async () => {
+el.dlBtn.addEventListener("click", async () => {
   const parts = state.parts;
-  if (!parts) return;
+  if (!parts) { if (state.output) download(state.fileName, state.output); return; }
+  el.dlBtn.disabled = true;
   for (let i = 0; i < parts.length; i++) {
     download(partName(state.fileName, i + 1, parts.length), parts[i].text);
     await new Promise(r => setTimeout(r, 400));   // browsers drop downloads fired all at once
   }
+  el.dlBtn.disabled = false;
 });
+
+// One file or parts: a single visible choice next to the token count
+function setSplitMode(mode, focus){
+  splitMode = mode === "parts" ? "parts" : "one";
+  el.modeBtns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === splitMode)));
+  saveSettings();
+  if (focus) el.modeBtns.find(b => b.dataset.mode === splitMode).focus();
+  if (root) rebuild();
+}
+el.modeBtns.forEach(b => b.addEventListener("click", () => setSplitMode(b.dataset.mode)));
 
 /* ----- Remembered settings and unticked files ----- */
 const STORE_KEY = "bundlefiles:v1";
@@ -2578,14 +2616,16 @@ function readStore(){ try { return JSON.parse(localStorage.getItem(STORE_KEY)) |
 function writeStore(s){ try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch { /* private mode or full */ } }
 function applySettings(v){
   el.outName.value = v.outName; el.maxFile.value = v.maxFile; el.maxTotal.value = v.maxTotal;
-  el.format.value = FORMATS[v.format] ? v.format : "xml"; el.partTokens.value = v.partTokens;
+  el.format.value = FORMATS[v.format] ? v.format : "xml";
+  splitMode = v.splitMode === "parts" ? "parts" : "one";
+  el.modeBtns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === splitMode)));
   el.useGitignore.checked = v.gitignore; el.skipNoise.checked = v.skipNoise; el.useOcr.checked = v.ocr;
 }
 function saveSettings(){
   const s = readStore();
   s.settings = {
     outName: el.outName.value, maxFile: el.maxFile.value, maxTotal: el.maxTotal.value, format: el.format.value,
-    partTokens: el.partTokens.value, gitignore: el.useGitignore.checked, skipNoise: el.skipNoise.checked, ocr: el.useOcr.checked
+    splitMode, gitignore: el.useGitignore.checked, skipNoise: el.skipNoise.checked, ocr: el.useOcr.checked
   };
   writeStore(s);
 }
@@ -2700,7 +2740,7 @@ window.addEventListener("drop", async e => {
 });
 
 // Rebuild (and remember) when settings change
-[el.outName, el.maxFile, el.maxTotal, el.partTokens].forEach(inp => inp.addEventListener("input", () => {
+[el.outName, el.maxFile, el.maxTotal].forEach(inp => inp.addEventListener("input", () => {
   saveSettings();
   if (root) scheduleRebuild(400);
 }));

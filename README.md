@@ -12,7 +12,7 @@ Many LLM interfaces cap how many files you can attach in a single turn. The bund
 
 1. Open the [site](https://narayan-sajeev.github.io/BundleFiles/).
 2. Drag a folder onto the page, or click **Choose folder**.
-3. Check the size in tokens. If it's too big, untick files or folders you don't need, or split the bundle into parts.
+3. Check the size in tokens. If it's too big, untick files or folders you don't need, or switch **Output** to **Split into parts**.
 4. Click **Copy** and paste into a chat, or **Download** to attach the file.
 
 Everything runs in your browser. Your files are never uploaded; the page only loads its code and fonts from the web.
@@ -31,9 +31,17 @@ Files that were skipped (binaries, lock files, unreadable files) appear greyed o
 
 The page shows an estimated token count next to the size and says whether the bundle fits comfortably in most chat models, is near their limit, or is too large to read at once. Token counts are estimates (about 3.7 characters per token); exact counts vary by model.
 
-### Splitting into parts
+### One file or parts
 
-Set **Split into parts of up to (tokens)** in Settings, or click **split it into parts** when the page says the bundle is too large. Parts are split between files where possible; a file too large for one part is split into numbered sections at line breaks. Each part begins with a note saying which part it is and how it connects to the others, and has its own **Copy** and **Download** buttons. **Download all** saves every part (your browser may ask permission to download several files).
+When a bundle is bigger than about 100k tokens, an **Output** switch appears under the token count: **One file** or **Split into parts**. The size note's **split it into parts** link flips the same switch. Smaller bundles don't show it, since they already fit in one part.
+
+Part sizes are chosen automatically:
+
+- **No part goes over about 100k tokens.** That fits the smallest context windows common in today's chat models, with room left for the conversation and for the token estimate being off.
+- **Parts are as even as possible.** The page works out the fewest parts that stay under that limit, then aims each at an equal share, so a 250k-token bundle becomes three parts of about 85k rather than 100k, 100k, and 50k.
+- **Related files stay together.** Files go into parts in bundle order, and a part ends between files. A single file too large for one part is split into numbered sections at line breaks.
+
+Each part opens with a short note saying which part it is and how it connects to the others, and has its own **Copy** and **Download** buttons; the main button becomes **Download all** (your browser may ask permission to download several files). If you untick enough that the bundle fits in one part, it goes back to a single file automatically. Your choice of one file or parts is remembered in this browser.
 
 ### Stopping
 
@@ -45,7 +53,6 @@ Settings are remembered in this browser; **Reset to defaults** restores them.
 
 - **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added). Parts are named like `llm_bundle_part1of3.txt`.
 - **Bundle format**: **XML tags** (default) wraps the tree in `<directory_structure>` and each file in `<file path="…">`, which LLMs parse most reliably. **Plain text markers** uses `===== FILE START: <path> =====` and `===== FILE END: <path> =====` lines instead.
-- **Split into parts of up to (tokens)**: blank by default (one file). See [Splitting into parts](#splitting-into-parts).
 - **Skip files larger than (MB)**: skip individual files above this size (default `10`).
 - **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
 - **Skip files and folders listed in .gitignore**: on by default. Uncheck it to include ignored files; `.git`, `node_modules`, and the other always-skipped folders stay excluded either way.
