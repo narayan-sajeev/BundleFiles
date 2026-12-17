@@ -89,6 +89,13 @@ h1{font-size:clamp(2rem,5.2vw,2.75rem);font-weight:700;letter-spacing:-.025em;li
 .drop.over::after{border-color:var(--accent)}
 .drop > *{position:relative;z-index:1}
 .drop > .visually-hidden{position:absolute}
+.progress{width:260px;max-width:100%;height:5px;margin:16px auto 2px;border-radius:3px;background:var(--sunk);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.progress i{display:block;height:100%;width:0;background:var(--accent);border-radius:3px;transition:width .3s ease-out}
+.drop.reading .sheet.s1,.drop.reading .sheet.s2{transform:none}
+.drop.reading .btn{display:none}
+.drop.reading .hint{font-variant-numeric:tabular-nums}
+.drop.compact .progress{margin:6px 0 0;width:220px}
+.drop.compact.reading .hint{display:block}
 .sheets{position:relative;width:54px;height:66px;margin:0 0 14px;flex:none}
 .sheet{position:absolute;inset:0;border-radius:6px;background:var(--surface);border:1.5px solid var(--line-strong);
   transition:transform .45s cubic-bezier(.2,.8,.2,1),border-color .2s}
@@ -151,6 +158,8 @@ details.settings{margin-top:18px}
 /* ----- Results ----- */
 #result{margin-top:28px;padding:28px;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
 #result[hidden]{display:none}
+#result.reveal{animation:reveal .38s cubic-bezier(.2,.8,.2,1) both}
+@keyframes reveal{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .result-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
 h2{font-size:1.625rem;font-weight:700;letter-spacing:-.02em;line-height:1.15;margin:0;word-break:break-word}
 .result-title{min-width:0}
@@ -267,6 +276,7 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none !important}
   .status.busy::before{animation:none}
+  #result.reveal{animation:none}
 }
 </style>
 </head>
@@ -281,7 +291,8 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
     <div class="sheets" aria-hidden="true"><span class="sheet s1"></span><span class="sheet s2"></span><span class="sheet s3"></span></div>
     <div class="drop-text">
       <p class="drop-title" id="dropTitle">Drop a folder here</p>
-      <p class="hint">Subfolders are included. Your browser may ask you to confirm access to the folder.</p>
+      <p class="hint" id="dropHint">Subfolders are included. Your browser may ask you to confirm access to the folder.</p>
+      <div class="progress" id="progress" role="progressbar" aria-label="Reading files" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i></div>
     </div>
     <button class="btn primary" id="pickBtn" type="button">Choose folder</button>
     <input type="file" id="folderInput" webkitdirectory directory multiple class="visually-hidden" tabindex="-1" aria-hidden="true">
@@ -2253,8 +2264,9 @@ async function build(){
     if (!r) {
       if (cancelRequested) { readStopped = true; cancelRequested = false; }
       if (readStopped) { skip("Not read (reading was stopped)"); continue; }
-      if (!readAny) { readAny = true; showStop(true); }
+      if (!readAny) { readAny = true; showStop(true); startReading(); }
       setStatus(`Reading files… ${k + 1} of ${files.length}`);
+      setProgress(k / files.length, `${(k + 1).toLocaleString()} of ${files.length.toLocaleString()} files`);
       r = await extractFileContent(f, maxFileBytes);
       extractCache.set(ck, r);
       if (my !== runId) return;
@@ -2280,6 +2292,7 @@ async function build(){
   state = { output, parts, fileName: S.outName, tokens, bytes: utf8Length(output) };
   lastInfo = info;
   showStop(false);
+  setProgress(null);
   render({ included: blocks.length, skipped: skippedDirs.concat(skipped), fileCount: skipped.length });
   const notRead = skipped.filter(s => s.reason.startsWith("Not read")).length;
   if (notRead) setStatus(`Stopped. ${notRead.toLocaleString()} file${notRead === 1 ? "" : "s"} weren’t read.`, false, "resume");
@@ -2292,14 +2305,14 @@ const el = {
   drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("statusText"), statusBtn: $("statusBtn"),
   outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), filesBlock: $("filesBlock"), filesMeta: $("filesMeta"), settings: $("settings"), more: $("more"), summary: $("summary"),
   useGitignore: $("useGitignore"), skipNoise: $("skipNoise"), useOcr: $("useOcr"), resetSettings: $("resetSettings"),
-  result: $("result"), rootName: $("rootName"), actions: $("actions"), copyBtn: $("copyBtn"), dlBtn: $("dlBtn"), dropTitle: $("dropTitle"),
+  result: $("result"), rootName: $("rootName"), actions: $("actions"), copyBtn: $("copyBtn"), dlBtn: $("dlBtn"), dropTitle: $("dropTitle"), dropHint: $("dropHint"), progress: $("progress"),
   sizeNote: $("sizeNote"), parts: $("parts"), partsList: $("partsList"), partsTitle: $("partsTitle"),
   filesList: $("filesList"), filesNote: $("filesNote"), filterInput: $("filterInput"), filterClear: $("filterClear"), bulkBtn: $("bulkBtn"), viewBtns: [...document.querySelectorAll("[data-view]")],
   skippedBlock: $("skippedBlock"), skippedMeta: $("skippedMeta"), skippedList: $("skippedList"),
   preview: $("preview"), previewNote: $("previewNote")
 };
 
-let statusAction = null, reading = false;
+let statusAction = null, reading = false, revealNext = false;
 function setStatus(msg, isErr, action){
   if (!action && reading) action = "stop";   // keep Stop available while files are being read
   el.status.textContent = msg;
@@ -2309,6 +2322,27 @@ function setStatus(msg, isErr, action){
   el.statusBtn.hidden = !action;
   if (action === "stop") el.statusBtn.textContent = "Stop";
   if (action === "resume") el.statusBtn.textContent = "Read the rest";
+}
+// While files are read, the drop zone shows it: packed sheets, a count and a progress bar
+const DROP_HINT = "Subfolders are included. Your browser may ask you to confirm access to the folder.";
+function startReading(){
+  el.drop.classList.add("reading");
+  el.dropTitle.textContent = `Reading “${root.name}”…`;
+}
+function setProgress(f, label){
+  const bar = el.progress;
+  if (f == null) {
+    bar.hidden = true;
+    el.drop.classList.remove("reading");
+    el.dropHint.textContent = DROP_HINT;
+    if (!el.drop.classList.contains("compact")) el.dropTitle.textContent = "Drop a folder here";
+    return;
+  }
+  const pct = Math.max(3, Math.min(100, Math.round(f * 100)));
+  bar.hidden = false;
+  bar.firstElementChild.style.width = pct + "%";
+  bar.setAttribute("aria-valuenow", pct);
+  if (label) el.dropHint.textContent = label;
 }
 function showStop(on){
   reading = on;
@@ -2334,6 +2368,12 @@ const FAST_MODE_INPUT = 15000, ONE_MILLION_SAFE = 900000;   // ~16K fast-mode in
 const PREVIEW_CHARS = 60000;
 function render({ included, skipped, fileCount }){
   el.result.hidden = false;
+  if (revealNext) {
+    revealNext = false;
+    el.result.classList.remove("reveal");
+    void el.result.offsetWidth;   // restart the animation for a new folder
+    el.result.classList.add("reveal");
+  }
   el.drop.classList.add("compact");
   if (el.settings.parentElement !== el.more) el.more.append(el.settings);   // settings join the other options
   el.dropTitle.textContent = "Drop another folder here";
@@ -2821,6 +2861,7 @@ async function loadFromDrop(dt){
 }
 
 async function afterLoad(){
+  revealNext = true;
   extractCache.clear(); blockCache.clear(); fnCache.clear(); expanded.clear();
   model = null; modelKey = ""; lastInfo = new Map();
   cancelRequested = false; readStopped = false;
