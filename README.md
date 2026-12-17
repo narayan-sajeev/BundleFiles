@@ -22,6 +22,7 @@ Everything runs in your browser. Your files are never uploaded; the page only lo
 - **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added).
 - **Skip files larger than (MB)**: skip individual raw files above this size (default `10`).
 - **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
+- **Read text from scanned PDFs and images (OCR)**: on by default, and runs only when needed: on PDF pages with no text layer and on `.png`, `.jpg`, `.webp`, `.bmp`, and `.gif` images. Icons and logos (images under about 300 px) are skipped, as are images where OCR finds no confident text. Uses [Tesseract.js](https://tesseract.projectnaptha.com/); the first use downloads about 10 MB (cached afterward), each page takes a few seconds, and OCR stops after 50 pages per PDF and 100 images per bundle. Text read this way is labeled `[Page 3, read by OCR]` or `[Text read from image by OCR]`. Uncheck it to skip images entirely.
 - **Skip lock files, minified code and source maps**: on by default. Skips files like `package-lock.json`, `yarn.lock`, `*.min.js`, and `*.js.map`, which are large and tell an LLM little.
 - **Skip files and folders listed in .gitignore**: on by default. Uncheck it to include ignored files; `.git`, `node_modules`, and the other always-skipped folders stay excluded either way.
 
@@ -58,7 +59,8 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
 
 - Browsers don't expose a folder's absolute path, so the bundle header shows only the folder name.
 - Empty folders aren't visible when using **Choose folder** (they are with drag-and-drop).
-- Scanned or image-only PDFs have no text to extract (there's no OCR), and password-protected files can't be opened; both are skipped.
+- OCR is English only, works best on clean printed text and screenshots, struggles with handwriting and angled photos, and turns tables into plain lines.
+- Password-protected files can't be opened and are skipped.
 - Word 6/95 files and Apple formats (`.pages`, `.key`, `.numbers`) are skipped; save them as `.docx`, `.pptx`, `.xlsx`, or PDF to include them.
 - Email attachments are listed by name but not opened.
 - Charts and images inside documents aren't described, only their text.

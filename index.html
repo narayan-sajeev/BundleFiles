@@ -56,6 +56,7 @@ summary{cursor:pointer;font-weight:600;width:max-content;max-width:100%}
 .fields label{display:flex;flex-direction:column;gap:4px;font-size:.875rem;color:var(--muted)}
 .fields input{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:8px 10px}
 .fields label.check{flex-direction:row;align-items:center;gap:10px;grid-column:1 / -1;font-size:.9375rem;color:var(--ink);cursor:pointer;width:max-content;max-width:100%}
+.fields label.check .hint{display:inline-block;margin-top:2px}
 .fields label.check input{width:18px;height:18px;margin:0;padding:0;accent-color:var(--accent);cursor:pointer;flex:none}
 #result{margin-top:44px;border-top:2px solid var(--ink);padding-top:22px}
 #result[hidden]{display:none}
@@ -115,6 +116,10 @@ ul.skipped span{color:var(--muted)}
         <input id="skipNoise" type="checkbox" checked>
         Skip lock files, minified code and source maps
       </label>
+      <label class="check">
+        <input id="useOcr" type="checkbox" checked>
+        <span>Read text from scanned PDFs and images (OCR)<br><span class="hint">Runs only on scanned pages and images, skipping icons and logos. Downloads about 10 MB the first time. English only.</span></span>
+      </label>
     </div>
   </details>
 
@@ -165,7 +170,8 @@ const LIBS = {
   jszip: "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
   xlsx: "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
   pdfWorker: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js",
-  pdf: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
+  pdf: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+  tesseract: "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"
 };
 const loaded = new Map();
 function loadScript(src){
@@ -351,6 +357,50 @@ const relsPathFor = path => {
 };
 
 /* ----- PDF ----- */
+/* ----- OCR (optional) ----- */
+let useOcr = true, ocrImagesLeft = 100;
+const OCR_PAGE_LIMIT = 50, OCR_IMAGE_LIMIT = 100, OCR_MIN_CONFIDENCE = 50;
+const OCR_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"]);
+let ocrWorkerPromise = null;
+function ocrStatus(msg){ try { setStatus(msg); } catch {} }
+function getOcrWorker(){
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = (async () => {
+      ocrStatus("Downloading the OCR engine (first time only)…");
+      await loadScript(LIBS.tesseract);
+      return window.Tesseract.createWorker("eng", 1);
+    })();
+    ocrWorkerPromise.catch(() => { ocrWorkerPromise = null; });
+  }
+  return ocrWorkerPromise;
+}
+async function ocrImage(source){
+  const worker = await getOcrWorker();
+  const { data } = await worker.recognize(source);
+  if ((data.confidence ?? 100) < OCR_MIN_CONFIDENCE) return "";   // mostly guesses: a photo or graphic, not text
+  const text = pyStrip((data.text || "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n"));
+  return (text.match(/[A-Za-z0-9]/g) || []).length >= 10 ? text : "";   // ignore specks read as stray characters
+}
+// Icons, logos and small UI graphics rarely hold text worth reading
+async function imageTooSmall(file){
+  if (typeof createImageBitmap !== "function") return false;
+  try {
+    const bmp = await createImageBitmap(file);
+    const small = Math.max(bmp.width, bmp.height) < 300 || bmp.width * bmp.height < 120000;
+    if (bmp.close) bmp.close();
+    return small;
+  } catch { return false; }
+}
+async function extractImageOcr(file){
+  if (await imageTooSmall(file)) throw Object.assign(new Error("small"), { small: true });
+  if (ocrImagesLeft <= 0) throw Object.assign(new Error("limit"), { limit: true });
+  ocrImagesLeft--;
+  ocrStatus(`Reading text from ${file.name || "image"} (OCR)…`);
+  const text = await ocrImage(file);
+  return text ? "[Text read from image by OCR]\n" + text : "";
+}
+
+/* ----- PDF ----- */
 async function extractPdf(file){
   await loadScript(LIBS.pdfWorker);   // runs pdf.js in the page instead of a separate worker
   await loadScript(LIBS.pdf);
@@ -358,15 +408,36 @@ async function extractPdf(file){
   pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
   const pages = [];
+  let ocrPages = 0, ocrSkipped = 0;
   try {
     for (let p = 1; p <= doc.numPages; p++) {
-      const tc = await (await doc.getPage(p)).getTextContent();
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
       let t = "";
       for (const it of tc.items) t += (it.str || "") + (it.hasEOL ? "\n" : "");
-      pages.push(t);
+      // A page with (almost) no text layer is probably a scan: read it with OCR if that's turned on
+      if (useOcr && pyStrip(t).length < 20) {
+        if (ocrPages >= OCR_PAGE_LIMIT) { ocrSkipped++; pages.push(t); continue; }
+        ocrPages++;
+        ocrStatus(`Reading ${file.name || "PDF"}, page ${p} of ${doc.numPages} (OCR)…`);
+        const base = page.getViewport({ scale: 1 });
+        const scale = Math.min(3, 2000 / Math.max(base.width, base.height));   // ~2000px on the long side
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const ocr = await ocrImage(canvas);
+        canvas.width = canvas.height = 0;   // free the memory
+        pages.push(ocr ? `[Page ${p}, read by OCR]\n${ocr}` : t);
+      } else pages.push(t);
     }
   } finally { doc.destroy(); }
-  return pages.map(pyStrip).filter(Boolean).join("\n\n");
+  const text = pages.map(pyStrip).filter(Boolean).join("\n\n");
+  return ocrSkipped && text ? text + `\n\n[OCR stopped after ${OCR_PAGE_LIMIT} pages; ${ocrSkipped} more scanned pages not read]` : text;
 }
 
 /* ----- Word ----- */
@@ -1649,6 +1720,18 @@ function decodeAscii(raw, a, b){
 
 async function extractFileContent(entry, maxBytes){
   const ext = pySuffix(entry.name);
+  if (useOcr && OCR_IMAGE_EXTENSIONS.has(ext)) {
+    if (entry.file.size === 0) return { content: null, reason: "Empty file" };
+    if (entry.file.size > maxBytes) return { content: null, reason: `Larger than ${pyFloat(maxBytes / 1048576)} MB` };
+    try {
+      const text = await extractImageOcr(entry.file);
+      return text ? { content: text } : { content: null, reason: "No text found in image" };
+    } catch (err) {
+      if (err && err.small) return { content: null, reason: "Image too small to hold readable text (icon or logo)" };
+      if (err && err.limit) return { content: null, reason: `OCR limit reached (${OCR_IMAGE_LIMIT} images per bundle)` };
+      return { content: null, reason: /Failed to load https?:/.test(String(err && err.message)) ? "Couldn’t load the OCR engine; check your connection" : "OCR couldn’t read this image" };
+    }
+  }
   if (DEFAULT_SKIP_EXTENSIONS.has(ext)) return { content: null, reason: `Skipped file type (${ext})` };
   if (UNSUPPORTED_FORMATS[ext]) return { content: null, reason: UNSUPPORTED_FORMATS[ext] };
 
@@ -1668,7 +1751,7 @@ async function extractFileContent(entry, maxBytes){
       if (result === null) return extractPlainOrFallback(entry, maxBytes);   // e.g. a .doc that's really RTF or HTML
       const text = pyStrip(result);
       if (text) return { content: text };
-      return { content: null, reason: ext === ".pdf" ? "No text layer (scanned or image-only PDF)" : "No text found" };
+      return { content: null, reason: ext === ".pdf" ? (useOcr ? "No readable text, even with OCR" : "No text layer (scanned or image-only PDF); turn on OCR in Settings to read it") : "No text found" };
     } catch (err) {
       const msg = String(err && ((err.name || "") + " " + (err.message || err)));
       if (/password|encrypt/i.test(msg)) return { content: null, reason: "Password-protected" };
@@ -1753,7 +1836,8 @@ function getSettings(){
     maxFileMb: maxFile > 0 ? maxFile : 10,
     maxTotalMb: maxTotal > 0 ? maxTotal : 50,
     gitignore: el.useGitignore.checked,
-    skipNoise: el.skipNoise.checked
+    skipNoise: el.skipNoise.checked,
+    ocr: el.useOcr.checked
   };
 }
 function normalizeName(v){
@@ -1766,8 +1850,9 @@ function normalizeName(v){
 async function build(){
   if (!root) return;
   const my = ++runId;
-  const { outName, maxFileMb, maxTotalMb, gitignore, skipNoise } = getSettings();
+  const { outName, maxFileMb, maxTotalMb, gitignore, skipNoise, ocr } = getSettings();
   useGitignore = gitignore;
+  useOcr = ocr;
   const maxFileBytes = Math.floor(maxFileMb * 1048576);
   const maxTotalBytes = Math.floor(maxTotalMb * 1048576);
 
@@ -1776,6 +1861,7 @@ async function build(){
   const parts = [header];
   let total = utf8Length(header);
   let included = 0, stopped = false;
+  ocrImagesLeft = OCR_IMAGE_LIMIT;
   const skipped = [];
   const { files, skippedDirs } = walkOrder();
 
@@ -1789,7 +1875,8 @@ async function build(){
     if (noise) { skipped.push({ rel: f.rel, reason: noise }); continue; }
     if (stopped) { skipped.push({ rel: f.rel, reason: "Bundle size limit reached" }); continue; }
 
-    const key = f.rel + "|" + maxFileBytes;
+    const ext = pySuffix(f.name);
+    const key = f.rel + "|" + maxFileBytes + (ocr && (ext === ".pdf" || OCR_IMAGE_EXTENSIONS.has(ext)) ? "|ocr" : "");
     let r = extractCache.get(key);
     if (!r) { r = await extractFileContent(f, maxFileBytes); extractCache.set(key, r); }
     if (my !== runId) return;
@@ -1818,7 +1905,7 @@ async function build(){
 const $ = id => document.getElementById(id);
 const el = {
   drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("status"),
-  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), useGitignore: $("useGitignore"), skipNoise: $("skipNoise"),
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), useGitignore: $("useGitignore"), skipNoise: $("skipNoise"), useOcr: $("useOcr"),
   result: $("result"), rootName: $("rootName"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
   statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"),
   tree: $("tree"), skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"),
@@ -1949,7 +2036,7 @@ let debounce;
   clearTimeout(debounce);
   debounce = setTimeout(() => { if (root) build().catch(err => setStatus(String(err), true)); }, 400);
 }));
-[el.useGitignore, el.skipNoise].forEach(box => box.addEventListener("change", () => {
+[el.useGitignore, el.skipNoise, el.useOcr].forEach(box => box.addEventListener("change", () => {
   clearTimeout(debounce);
   if (root) build().catch(err => setStatus(String(err), true));
 }));
