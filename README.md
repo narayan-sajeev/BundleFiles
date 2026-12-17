@@ -2,7 +2,7 @@
 
 **Use it here: [narayan-sajeev.github.io/BundleFiles](https://narayan-sajeev.github.io/BundleFiles/)**
 
-Packs a whole folder (including nested subfolders) into one `.txt` file you can attach to an LLM chat. It respects `.gitignore` rules, extracts text from documents, slides, spreadsheets, and notebooks, and records the folder tree at the top of the bundle.
+Packs a whole folder (including nested subfolders) into one text file you can paste or attach in an LLM chat. It respects `.gitignore` rules, extracts text from documents, slides, spreadsheets, emails, notebooks, and scans, and records the folder tree at the top of the bundle.
 
 ## Why This Exists
 
@@ -12,21 +12,46 @@ Many LLM interfaces cap how many files you can attach in a single turn. The bund
 
 1. Open the [site](https://narayan-sajeev.github.io/BundleFiles/).
 2. Drag a folder onto the page, or click **Choose folder**.
-3. Review the folder tree, the skipped files, and the preview.
-4. Click **Download** to save the bundle.
+3. Check the size in tokens. If it's too big, untick files or folders you don't need, or split the bundle into parts.
+4. Click **Copy** and paste into a chat, or **Download** to attach the file.
 
 Everything runs in your browser. Your files are never uploaded; the page only loads its code and fonts from the web.
 
+### Choosing what goes in
+
+The **Files** panel lists everything in the folder with a checkbox. Untick a file or folder and the bundle rebuilds instantly without it, and it's also left out of the bundle's folder tree.
+
+- **Folders** view shows the folder tree, with each folder's total size and token count.
+- **Largest** view lists files from biggest to smallest, with each file's share of the bundle, so you can spot what's taking up space.
+
+Files that were skipped (binaries, lock files, unreadable files) appear greyed out with the reason. Your unticked files are remembered per folder in this browser, so bundling the same folder again keeps your choices; **Tick all** resets them.
+
+### Size and tokens
+
+The page shows an estimated token count next to the size and says whether the bundle fits comfortably in most chat models, is near their limit, or is too large to read at once. Token counts are estimates (about 3.7 characters per token); exact counts vary by model.
+
+### Splitting into parts
+
+Set **Split into parts of up to (tokens)** in Settings, or click **split it into parts** when the page says the bundle is too large. Parts are split between files where possible; a file too large for one part is split into numbered sections at line breaks. Each part begins with a note saying which part it is and how it connects to the others, and has its own **Copy** and **Download** buttons. **Download all** saves every part (your browser may ask permission to download several files).
+
+### Stopping
+
+While files are being read, a **Stop** button appears next to the progress message. Stopping keeps everything read so far and lists the rest as not read; **Read the rest** picks up where it left off.
+
 ### Settings
 
-- **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added).
-- **Skip files larger than (MB)**: skip individual raw files above this size (default `10`).
-- **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
-- **Read text from scanned PDFs and images (OCR)**: on by default, and runs only when needed: on PDF pages with no text layer and on `.png`, `.jpg`, `.webp`, `.bmp`, and `.gif` images. Icons and logos (images under about 300 px) are skipped, as are images where OCR finds no confident text. Uses [Tesseract.js](https://tesseract.projectnaptha.com/); the first use downloads about 10 MB (cached afterward), each page takes a few seconds, and OCR stops after 50 pages per PDF and 100 images per bundle. Text read this way is labeled `[Page 3, read by OCR]` or `[Text read from image by OCR]`. Uncheck it to skip images entirely.
-- **Skip lock files, minified code and source maps**: on by default. Skips files like `package-lock.json`, `yarn.lock`, `*.min.js`, and `*.js.map`, which are large and tell an LLM little.
-- **Skip files and folders listed in .gitignore**: on by default. Uncheck it to include ignored files; `.git`, `node_modules`, and the other always-skipped folders stay excluded either way.
+Settings are remembered in this browser; **Reset to defaults** restores them.
 
-Changing a setting rebuilds the bundle immediately.
+- **Output file name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added). Parts are named like `llm_bundle_part1of3.txt`.
+- **Bundle format**: **XML tags** (default) wraps the tree in `<directory_structure>` and each file in `<file path="…">`, which LLMs parse most reliably. **Plain text markers** uses `===== FILE START: <path> =====` and `===== FILE END: <path> =====` lines instead.
+- **Split into parts of up to (tokens)**: blank by default (one file). See [Splitting into parts](#splitting-into-parts).
+- **Skip files larger than (MB)**: skip individual files above this size (default `10`).
+- **Stop when the bundle reaches (MB)**: stop adding files once the output would exceed this size (default `50`).
+- **Skip files and folders listed in .gitignore**: on by default. Uncheck it to include ignored files; `.git`, `node_modules`, and the other always-skipped folders stay excluded either way.
+- **Skip lock files, minified code and source maps**: on by default. Skips files like `package-lock.json`, `yarn.lock`, `*.min.js`, and `*.js.map`, which are large and tell an LLM little.
+- **Read text from scanned PDFs and images (OCR)**: on by default, and runs only when needed: on PDF pages with no text layer and on `.png`, `.jpg`, `.webp`, `.bmp`, and `.gif` images. Icons and logos (images under about 300 px) are skipped, as are images where OCR finds no confident text. Uses [Tesseract.js](https://tesseract.projectnaptha.com/); the first use downloads about 10 MB (cached afterward), each page takes a few seconds, and OCR stops after 50 pages per PDF and 100 images per bundle. Text read this way is labeled `[Page 3, read by OCR]` or `[Text read from image by OCR]`. Uncheck it to skip images entirely.
+
+Changing a setting rebuilds the bundle immediately; files already read aren't read again.
 
 ## Browser Support
 
@@ -35,7 +60,7 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
 ## How It Works
 
 1. **`.gitignore` matching**: loads `.gitignore` rules from the root and nested subdirectories (including `!` negations, anchored `/` patterns, and directory-only `/` suffixes), filtering matched files and folders from both the directory tree and content extraction. `.git`, `node_modules`, `.venv`, `venv`, `env`, `__pycache__`, `.idea`, `.vscode`, `.hg`, and `.svn` are always skipped.
-2. **Directory structure**: writes a visual tree of included folders and files near the top of the bundle, and wraps each file's text in `===== FILE START: <path> =====` and `===== FILE END: <path> =====` markers.
+2. **Directory structure**: writes a visual tree of included folders and files near the top of the bundle, then each file's text wrapped in XML tags or plain text markers (see **Bundle format** above).
 3. **Documents and data files**: pulls the text out of formats that aren't plain text (using [pdf.js](https://mozilla.github.io/pdf.js/), [JSZip](https://stuk.github.io/jszip/), and [SheetJS](https://sheetjs.com/), loaded only when needed):
 
    | Format | What's included |
@@ -64,4 +89,4 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
 - Word 6/95 files and Apple formats (`.pages`, `.key`, `.numbers`) are skipped; save them as `.docx`, `.pptx`, `.xlsx`, or PDF to include them.
 - Email attachments are listed by name but not opened.
 - Charts and images inside documents aren't described, only their text.
-- Combining many files into one bundle bypasses file-count limits, not LLM context-window limits, upload size caps, or prompt noise when irrelevant files are included.
+- Combining many files into one bundle bypasses file-count limits, not LLM context-window limits or upload size caps; use the token count, unticking, and splitting to stay within them.

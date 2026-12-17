@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Folder bundler</title>
-<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel, PowerPoint, RTF, OpenDocument, email and notebook files, skips binaries, shows the folder tree and what was skipped, and lets you download the combined .txt. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
+<meta name="claude:search" content="A browser tool that packs a whole folder into one text file for attaching to LLM chats. You pick or drop a folder; it respects .gitignore, pulls text out of PDF, Word, Excel, PowerPoint, RTF, OpenDocument, email and notebook files, skips binaries, shows the folder tree and what was skipped, and shows its size in tokens, lets you untick files, split it into parts, and copy or download the result. Also known as a folder-to-text bundler, codebase concatenator or repo packer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -49,6 +49,7 @@ h1{font-size:clamp(2.25rem,7vw,3.5rem);font-stretch:68%;font-weight:800;letter-s
 .btn:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .hint{color:var(--muted);font-size:.875rem;margin:0}
 .status{min-height:1.5em;margin:14px 0 0;font-size:.9375rem}
+.status.err #statusText{color:var(--warn)}
 .status.err{color:var(--warn)}
 details.settings{margin-top:18px}
 summary{cursor:pointer;font-weight:600;width:max-content;max-width:100%}
@@ -62,7 +63,7 @@ summary{cursor:pointer;font-weight:600;width:max-content;max-width:100%}
 #result[hidden]{display:none}
 .result-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px}
 h2{font-size:clamp(1.6rem,5vw,2.25rem);font-stretch:65%;font-weight:700;line-height:1;margin:0;word-break:break-word}
-.stats{display:flex;flex-wrap:wrap;gap:28px;margin:18px 0 26px;padding:0}
+.stats{display:flex;flex-wrap:wrap;gap:28px;margin:18px 0 20px;padding:0}
 .stats div{display:flex;flex-direction:column}
 .stats dt{font-size:.8125rem;color:var(--muted)}
 .stats dd{margin:0;font-size:1.5rem;font-weight:700;font-stretch:80%;font-variant-numeric:tabular-nums}
@@ -78,13 +79,63 @@ ul.skipped li{display:flex;flex-wrap:wrap;gap:4px 14px;padding:6px 16px;border-b
 ul.skipped li:last-child{border-bottom:0}
 ul.skipped code{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:.8125rem;word-break:break-all}
 ul.skipped span{color:var(--muted)}
+.fields select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:8px 10px}
+.fields select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.settings-foot{grid-column:1 / -1;margin:2px 0 0;font-size:.875rem;color:var(--muted)}
+.link{font:inherit;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.link:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:2px}
+.status .link{margin-left:6px}
+.btn.small{padding:6px 12px;font-size:.875rem}
+.btn.done,.btn.done:hover{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.size-note{margin:-12px 0 4px;font-size:.9375rem;color:var(--muted)}
+.size-note.warn{color:var(--warn)}
+.size-note.bad{color:var(--warn);font-weight:600}
+.size-note .link{font-weight:600}
+.parts{margin-top:22px}
+.parts-head,.files-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:28px 0 10px}
+.parts-head h3,.files-head h3{margin:0}
+.parts-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:4px;background:var(--surface)}
+.parts-list li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.parts-list li:last-child{border-bottom:0}
+.part-name{font-weight:600;min-width:4.5em}
+.part-meta{color:var(--muted);font-size:.875rem;flex:1;font-variant-numeric:tabular-nums}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:4px;overflow:hidden}
+.seg button{font:inherit;font-size:.875rem;font-weight:600;padding:5px 12px;border:0;background:transparent;color:var(--ink);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.seg button:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+.files-note{margin:0 0 8px;font-size:.875rem;color:var(--muted)}
+.files-list{max-height:460px;padding:4px 0}
+.frow{display:flex;align-items:center;gap:6px;padding:3px 12px 3px calc(var(--depth,0) * 18px + 8px);font-size:.875rem;min-height:30px}
+.frow:hover{background:var(--accent-soft)}
+.frow label{display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer}
+.frow input{width:16px;height:16px;margin:0;accent-color:var(--accent);flex:none;cursor:pointer}
+.frow .nm{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:.8125rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frow.dir .nm{font-weight:500}
+.frow .fmeta{color:var(--muted);font-size:.8125rem;white-space:nowrap;font-variant-numeric:tabular-nums;flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis}
+.frow.off .nm{color:var(--muted);text-decoration:line-through}
+.frow.skip .nm{color:var(--muted)}
+.frow.skip input{opacity:.45}
+.frow .fmeta.reason{font-style:italic}
+.frow.more{color:var(--muted);font-style:italic}
+.twist,.twist-space{flex:none;width:22px;height:22px}
+.twist{display:grid;place-items:center;padding:0;border:0;background:none;color:var(--muted);cursor:pointer;border-radius:3px}
+.twist svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .12s}
+.twist[aria-expanded="true"] svg{transform:rotate(90deg)}
+.twist:focus-visible{outline:2px solid var(--accent)}
+.frow.sized{padding-left:12px}
+.frow.sized .fmeta{min-width:15.5em;text-align:right}
+.frow .bar{flex:none;width:72px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.frow .bar i{display:block;height:100%;background:var(--accent)}
+.empty{margin:0;padding:12px 16px;color:var(--muted);font-size:.875rem}
+@media (max-width:560px){ .frow .bar{display:none} .frow .fmeta{max-width:50%} .frow.sized .fmeta{min-width:0} }
+@media (prefers-reduced-motion:reduce){ .twist svg{transition:none} }
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style>
 </head>
 <body>
 <main>
   <h1>Folder bundler</h1>
-  <p class="lede">Packs a whole folder into one .txt file you can attach to an LLM chat. It follows .gitignore rules, pulls text from documents, slides, spreadsheets, emails and notebooks, and skips binaries. Everything runs in your browser; your files aren’t uploaded anywhere.</p>
+  <p class="lede">Packs a whole folder into one text file you can paste or attach in an LLM chat. It follows .gitignore rules, pulls text from documents, slides, spreadsheets, emails, notebooks and scans, and skips binaries. Everything runs in your browser; your files aren’t uploaded anywhere.</p>
 
   <section class="drop" id="drop" aria-labelledby="dropTitle">
     <p class="drop-title" id="dropTitle">Drop a folder here</p>
@@ -94,13 +145,22 @@ ul.skipped span{color:var(--muted)}
     </div>
     <input type="file" id="folderInput" webkitdirectory directory multiple class="visually-hidden" tabindex="-1" aria-hidden="true">
   </section>
-  <p class="status" id="status" role="status" aria-live="polite"></p>
+  <p class="status"><span id="statusText" role="status" aria-live="polite"></span> <button type="button" class="link" id="statusBtn" hidden></button></p>
 
   <details class="settings">
     <summary>Settings</summary>
     <div class="fields">
       <label>Output file name
         <input id="outName" type="text" value="llm_bundle.txt" spellcheck="false" autocomplete="off">
+      </label>
+      <label>Bundle format
+        <select id="format">
+          <option value="xml">XML tags (best for LLMs)</option>
+          <option value="plain">Plain text markers</option>
+        </select>
+      </label>
+      <label>Split into parts of up to (tokens)
+        <input id="partTokens" type="number" min="1000" step="1000" placeholder="Off" inputmode="numeric">
       </label>
       <label>Skip files larger than (MB)
         <input id="maxFile" type="number" min="0.01" step="0.5" value="10">
@@ -120,25 +180,46 @@ ul.skipped span{color:var(--muted)}
         <input id="useOcr" type="checkbox" checked>
         <span>Read text from scanned PDFs and images (OCR)<br><span class="hint">Runs only on scanned pages and images, skipping icons and logos. Downloads about 10 MB the first time. English only.</span></span>
       </label>
+      <p class="settings-foot">Settings are remembered in this browser. <button type="button" class="link" id="resetSettings">Reset to defaults</button></p>
     </div>
   </details>
 
   <section id="result" hidden>
     <div class="result-head">
       <h2 id="rootName"></h2>
-      <div class="row">
-        <button class="btn primary" id="dlBtn" type="button">Download</button>
+      <div class="row" id="actions">
+        <button class="btn primary" id="copyBtn" type="button">Copy</button>
+        <button class="btn" id="dlBtn" type="button">Download</button>
         <button class="btn secondary" id="againBtn" type="button">Choose another folder</button>
       </div>
     </div>
     <dl class="stats">
       <div><dt>Files included</dt><dd id="statIncluded">0</dd></div>
       <div><dt>Files skipped</dt><dd id="statSkipped">0</dd></div>
-      <div><dt>Bundle size</dt><dd id="statSize">0</dd></div>
+      <div><dt>Size</dt><dd id="statSize">0</dd></div>
+      <div><dt>Tokens</dt><dd id="statTokens">0</dd></div>
     </dl>
+    <p class="size-note" id="sizeNote"></p>
 
-    <h3>Folder structure</h3>
-    <div class="scroll"><pre id="tree"></pre></div>
+    <section class="parts" id="parts" hidden aria-labelledby="partsTitle">
+      <div class="parts-head">
+        <h3 id="partsTitle">Parts</h3>
+        <button class="btn small" id="dlAllBtn" type="button">Download all</button>
+      </div>
+      <ol class="parts-list" id="partsList"></ol>
+    </section>
+
+    <section class="files" aria-labelledby="filesTitle">
+      <div class="files-head">
+        <h3 id="filesTitle">Files</h3>
+        <div class="seg" role="group" aria-label="View files by">
+          <button type="button" data-view="tree" aria-pressed="true">Folders</button>
+          <button type="button" data-view="size" aria-pressed="false">Largest</button>
+        </div>
+      </div>
+      <p class="files-note" id="filesNote"></p>
+      <div class="scroll files-list" id="filesList"></div>
+    </section>
 
     <details class="block" id="skippedBlock">
       <summary id="skippedSummary">Skipped</summary>
@@ -1763,26 +1844,37 @@ async function extractFileContent(entry, maxBytes){
 }
 
 /* ---------- Tree + bundle ---------- */
-function buildTree(outName){
-  const lines = [root.name + "/"];
-  (function walk(dir, prefix){
+// The tree is everything not skipped by default or by .gitignore. Built once per folder (and when those rules change).
+function buildModel(outName){
+  return (function visit(dir, parent){
+    const node = { type: "dir", name: dir.name, rel: dir.rel, parent, children: [], fileRels: [] };
     const entries = [];
     for (const d of dir.dirs.values()) {
       if (DEFAULT_SKIP_DIRS.has(d.name) || isIgnored(d.rel, true, dir)) continue;
-      entries.push({ dir: d, name: d.name });
+      entries.push(visit(d, node));
     }
     for (const f of dir.files.values()) {
       if (f.rel === outName || isIgnored(f.rel, false, dir)) continue;
-      entries.push({ file: f, name: f.name });
+      entries.push({ type: "file", name: f.name, rel: f.rel, parent: node });
     }
-    entries.sort((a, b) => (Number(!!a.file) - Number(!!b.file)) || cmp(a.name.toLowerCase(), b.name.toLowerCase()));
-    entries.forEach((e, idx) => {
-      const last = idx === entries.length - 1;
+    entries.sort((a, b) => (Number(a.type === "file") - Number(b.type === "file")) || cmp(a.name.toLowerCase(), b.name.toLowerCase()));
+    node.children = entries;
+    for (const c of entries) { if (c.type === "file") node.fileRels.push(c.rel); else node.fileRels.push(...c.fileRels); }
+    return node;
+  })(root, null);
+}
+const isDirOff = node => node.fileRels.length > 0 && node.fileRels.every(r => excluded.has(r));
+function treeText(model){
+  const lines = [root.name + "/"];
+  (function walk(node, prefix){
+    const kids = node.children.filter(c => c.type === "file" ? !excluded.has(c.rel) : !isDirOff(c));
+    kids.forEach((c, i) => {
+      const last = i === kids.length - 1;
       const conn = last ? "`-- " : "|-- ";
-      if (e.dir) { lines.push(prefix + conn + e.name + "/"); walk(e.dir, prefix + (last ? "    " : "|   ")); }
-      else lines.push(prefix + conn + e.name);
+      if (c.type === "dir") { lines.push(prefix + conn + c.name + "/"); walk(c, prefix + (last ? "    " : "|   ")); }
+      else lines.push(prefix + conn + c.name);
     });
-  })(root, "");
+  })(model, "");
   return lines.join("\n");
 }
 
@@ -1798,7 +1890,7 @@ function noiseReason(name){
 }
 
 function walkOrder(){
-  // os.walk order: a folder's files (sorted), then each kept subfolder (sorted), depth first
+  // A folder's files (sorted), then each kept subfolder (sorted), depth first
   const files = [], skippedDirs = [];
   (function visit(dir){
     for (const name of [...dir.files.keys()].sort(cmp)) files.push(dir.files.get(name));
@@ -1823,18 +1915,124 @@ function utf8Length(s){
   }
   return n;
 }
+// Rough token count: about 3.7 characters per token for English and code, about one per character for other scripts
+function estTokens(s){
+  let ascii = 0, other = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 128) ascii++;
+    else if (c < 0xDC00 || c > 0xDFFF) other++;
+  }
+  return Math.ceil(ascii / 3.7 + other * 0.8);
+}
+function fmtTokens(n){
+  if (n < 1000) return String(n);
+  if (n < 100000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+  if (n < 1e6) return Math.round(n / 1000) + "k";
+  return (n / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M";
+}
 
-const extractCache = new Map();
-let runId = 0;
-let state = { output: "", fileName: "llm_bundle.txt" };
+/* ----- Output formats ----- */
+const xmlAttr = s => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const xmlBody = s => s.replace(/<\/(file|folder_bundle)>/g, "<\\/$1>");   // keep a file from closing the tag early
+const FORMATS = {
+  xml: {
+    opener: (part, n) => `<folder_bundle root="${xmlAttr(root.name)}"${part ? ` part="${part}" of="${n}"` : ""}>\n` +
+      (part ? `<note>This bundle is split into ${n} parts. This is part ${part}${part > 1 ? `; it continues from part ${part - 1}` : ""}${part < n ? `; part ${part + 1} follows` : ""}.</note>\n\n` : ""),
+    tree: t => `<directory_structure>\n${t}\n</directory_structure>\n\n`,
+    file: (rel, content, sec, of) => `<file path="${xmlAttr(rel)}"${sec ? ` section="${sec}" of="${of}"` : ""}>\n${xmlBody(content)}\n</file>\n\n`,
+    stopped: mb => `<note>Stopped here: the bundle reached its ${mb} MB size limit, so the remaining files aren’t included.</note>\n\n`,
+    closer: () => "</folder_bundle>\n"
+  },
+  plain: {
+    opener: (part, n) => `FOLDER BUNDLE ROOT: ${root.name}${part ? ` (PART ${part} OF ${n})` : ""}\n${"=".repeat(80)}\n` +
+      (part ? `This bundle is split into ${n} parts.${part > 1 ? ` This part continues from part ${part - 1}.` : ""}${part < n ? ` Part ${part + 1} follows.` : ""}\n` : "") + "\n",
+    tree: t => `DIRECTORY STRUCTURE\n${"-".repeat(80)}\n${t}\n${"=".repeat(80)}\n\n`,
+    file: (rel, content, sec, of) => {
+      const tag = sec ? `${rel} (section ${sec} of ${of})` : rel;
+      return `===== FILE START: ${tag} =====\n${content}\n===== FILE END: ${tag} =====\n\n`;
+    },
+    stopped: mb => `[STOPPED: Reached max total bundle size of ${mb} MB]\n`,
+    closer: () => ""
+  }
+};
 
+const extractCache = new Map(), blockCache = new Map();
+let runId = 0, model = null, modelKey = "", excluded = new Set(), lastInfo = new Map();
+let cancelRequested = false, readStopped = false, restoredCount = 0;
+let state = { output: "", parts: null, fileName: "llm_bundle.txt", tokens: 0 };
+
+const cacheKey = (f, maxFileBytes, ocr) => {
+  const ext = pySuffix(f.name);
+  return f.rel + "|" + maxFileBytes + (ocr && (ext === ".pdf" || OCR_IMAGE_EXTENSIONS.has(ext)) ? "|ocr" : "");
+};
+function blockFor(rel, content, key, format){
+  const k = key + "|" + format;
+  let b = blockCache.get(k);
+  if (!b) {
+    const text = FORMATS[format].file(rel, content);
+    b = { rel, content, text, bytes: utf8Length(text), tokens: estTokens(text) };
+    blockCache.set(k, b);
+  }
+  return b;
+}
+
+// Split one file that's too big for a part into sections, at line breaks where possible
+function splitFile(b, budget, fmt){
+  const chunks = [];
+  let cur = "", curTok = 0;
+  const pushCur = () => { if (cur) chunks.push(cur); cur = ""; curTok = 0; };
+  for (const line of b.content.split("\n")) {
+    let rest = line + "\n";
+    while (rest) {
+      const t = estTokens(rest);
+      if (curTok + t <= budget) { cur += rest; curTok += t; rest = ""; }
+      else if (curTok > 0) pushCur();
+      else {   // a single line longer than a part
+        const take = Math.max(1, Math.floor(rest.length * budget / t));
+        chunks.push(rest.slice(0, take)); rest = rest.slice(take);
+      }
+    }
+  }
+  pushCur();
+  return chunks.map((c, i) => {
+    const text = fmt.file(b.rel, c.replace(/\n$/, ""), i + 1, chunks.length);
+    return { text, tokens: estTokens(text) };
+  });
+}
+function splitIntoParts(fmt, treePart, blocks, stoppedNote, limit){
+  const budget = Math.max(500, limit - 400);   // room for each part’s heading
+  const groups = [];
+  let cur = { texts: [treePart], tokens: estTokens(treePart) };
+  const flush = () => { groups.push(cur); cur = { texts: [], tokens: 0 }; };
+  const add = (text, tokens) => {
+    if (cur.texts.length && cur.tokens + tokens > budget) flush();
+    cur.texts.push(text); cur.tokens += tokens;
+  };
+  for (const b of blocks) {
+    if (b.tokens > budget) for (const s of splitFile(b, budget - 100, fmt)) add(s.text, s.tokens);
+    else add(b.text, b.tokens);
+  }
+  if (stoppedNote) add(stoppedNote, estTokens(stoppedNote));
+  if (cur.texts.length) flush();
+  const n = groups.length;
+  return groups.map((g, i) => {
+    const text = fmt.opener(i + 1, n) + g.texts.join("") + fmt.closer();
+    return { text, tokens: estTokens(text), bytes: utf8Length(text) };
+  });
+}
+
+const DEFAULTS = { outName: "llm_bundle.txt", maxFile: "10", maxTotal: "50", format: "xml", partTokens: "", gitignore: true, skipNoise: true, ocr: true };
 function getSettings(){
   const maxFile = parseFloat(el.maxFile.value);
   const maxTotal = parseFloat(el.maxTotal.value);
+  const part = parseInt(el.partTokens.value, 10);
   return {
     outName: normalizeName(el.outName.value),
     maxFileMb: maxFile > 0 ? maxFile : 10,
     maxTotalMb: maxTotal > 0 ? maxTotal : 50,
+    format: FORMATS[el.format.value] ? el.format.value : "xml",
+    partTokens: part >= 1000 ? part : 0,
     gitignore: el.useGitignore.checked,
     skipNoise: el.skipNoise.checked,
     ocr: el.useOcr.checked
@@ -1846,109 +2044,481 @@ function normalizeName(v){
   if (!/\.(txt|md)$/i.test(n)) n += ".txt";
   return n;
 }
+const partName = (name, i, n) => name.replace(/(\.[^.]+)$/, `_part${i}of${n}$1`);
 
 async function build(){
   if (!root) return;
   const my = ++runId;
-  const { outName, maxFileMb, maxTotalMb, gitignore, skipNoise, ocr } = getSettings();
-  useGitignore = gitignore;
-  useOcr = ocr;
-  const maxFileBytes = Math.floor(maxFileMb * 1048576);
-  const maxTotalBytes = Math.floor(maxTotalMb * 1048576);
+  reading = false;
+  const S = getSettings();
+  useGitignore = S.gitignore;
+  useOcr = S.ocr;
+  const fmt = FORMATS[S.format];
+  const maxFileBytes = Math.floor(S.maxFileMb * 1048576);
+  const maxTotalBytes = Math.floor(S.maxTotalMb * 1048576);
 
-  const tree = buildTree(outName);
-  const header = `FOLDER BUNDLE ROOT: ${root.name}\n${"=".repeat(80)}\n\nDIRECTORY STRUCTURE\n${"-".repeat(80)}\n${tree}\n${"=".repeat(80)}\n\n`;
-  const parts = [header];
-  let total = utf8Length(header);
-  let included = 0, stopped = false;
+  const key = S.outName + "|" + S.gitignore;
+  if (!model || modelKey !== key) { model = buildModel(S.outName); modelKey = key; renderFilesPanel(); }
+
+  const treePart = fmt.tree(treeText(model));
+  let total = utf8Length(fmt.opener(0, 0) + treePart + fmt.closer());
+  let stoppedNote = "", stopped = false;
   ocrImagesLeft = OCR_IMAGE_LIMIT;
-  const skipped = [];
+  const blocks = [], skipped = [], info = new Map();
   const { files, skippedDirs } = walkOrder();
+  let readAny = false;
 
   for (let k = 0; k < files.length; k++) {
     if (my !== runId) return;
     const f = files[k];
-    if (k % 5 === 0) setStatus(`Reading files… ${k + 1} of ${files.length}`);
-    if (f.rel === outName) { skipped.push({ rel: f.rel, reason: "Same name as the output file" }); continue; }
-    if (isIgnored(f.rel, false, f.parent)) { skipped.push({ rel: f.rel, reason: "Matched .gitignore" }); continue; }
-    const noise = skipNoise ? noiseReason(f.name) : null;
-    if (noise) { skipped.push({ rel: f.rel, reason: noise }); continue; }
-    if (stopped) { skipped.push({ rel: f.rel, reason: "Bundle size limit reached" }); continue; }
-
-    const ext = pySuffix(f.name);
-    const key = f.rel + "|" + maxFileBytes + (ocr && (ext === ".pdf" || OCR_IMAGE_EXTENSIONS.has(ext)) ? "|ocr" : "");
-    let r = extractCache.get(key);
-    if (!r) { r = await extractFileContent(f, maxFileBytes); extractCache.set(key, r); }
-    if (my !== runId) return;
-    if (!r.content) { skipped.push({ rel: f.rel, reason: r.reason || "Unreadable" }); continue; }
-
-    const block = `===== FILE START: ${f.rel} =====\n${r.content}\n===== FILE END: ${f.rel} =====\n\n`;
-    const bb = utf8Length(block);
-    if (total + bb > maxTotalBytes) {
-      parts.push(`[STOPPED: Reached max total bundle size of ${pyFloat(maxTotalMb)} MB]\n`);
-      stopped = true;
-      skipped.push({ rel: f.rel, reason: "Bundle size limit reached" });
+    const skip = reason => { skipped.push({ rel: f.rel, reason }); info.set(f.rel, { status: "skipped", reason }); };
+    if (f.rel === S.outName) { skip("Same name as the output file"); continue; }
+    if (isIgnored(f.rel, false, f.parent)) { skip("Matched .gitignore"); continue; }
+    const noise = S.skipNoise ? noiseReason(f.name) : null;
+    if (noise) { skip(noise); continue; }
+    const ck = cacheKey(f, maxFileBytes, S.ocr);
+    if (excluded.has(f.rel)) {
+      const r = extractCache.get(ck);
+      const b = r && r.content ? blockFor(f.rel, r.content, ck, S.format) : null;
+      info.set(f.rel, { status: "unticked", bytes: b ? b.bytes : null, tokens: b ? b.tokens : null });
       continue;
     }
-    parts.push(block);
-    total += bb;
-    included++;
+    if (stopped) { skip("Bundle size limit reached"); continue; }
+
+    let r = extractCache.get(ck);
+    if (!r) {
+      if (cancelRequested) { readStopped = true; cancelRequested = false; }
+      if (readStopped) { skip("Not read (reading was stopped)"); continue; }
+      if (!readAny) { readAny = true; showStop(true); }
+      setStatus(`Reading files… ${k + 1} of ${files.length}`);
+      r = await extractFileContent(f, maxFileBytes);
+      extractCache.set(ck, r);
+      if (my !== runId) return;
+    }
+    if (!r.content) { skip(r.reason || "Unreadable"); continue; }
+
+    const b = blockFor(f.rel, r.content, ck, S.format);
+    if (total + b.bytes > maxTotalBytes) {
+      stoppedNote = fmt.stopped(pyFloat(S.maxTotalMb));
+      stopped = true;
+      skip("Bundle size limit reached");
+      continue;
+    }
+    blocks.push(b);
+    total += b.bytes;
+    info.set(f.rel, { status: "included", bytes: b.bytes, tokens: b.tokens });
   }
 
-  state.output = parts.join("");
-  state.fileName = outName;
-  render({ tree, included, skipped: skippedDirs.concat(skipped), fileCount: skipped.length, bytes: utf8Length(state.output) });
-  setStatus("");
+  const output = fmt.opener(0, 0) + treePart + blocks.map(b => b.text).join("") + stoppedNote + fmt.closer();
+  const tokens = estTokens(output);
+  let parts = null;
+  if (S.partTokens && tokens > S.partTokens) parts = splitIntoParts(fmt, treePart, blocks, stoppedNote, S.partTokens);
+  state = { output, parts, fileName: S.outName, tokens, bytes: utf8Length(output) };
+  lastInfo = info;
+  showStop(false);
+  render({ included: blocks.length, skipped: skippedDirs.concat(skipped), fileCount: skipped.length });
+  const notRead = skipped.filter(s => s.reason.startsWith("Not read")).length;
+  if (notRead) setStatus(`Stopped. ${notRead.toLocaleString()} file${notRead === 1 ? "" : "s"} weren’t read.`, false, "resume");
+  else setStatus("");
 }
 
 /* ---------- UI ---------- */
 const $ = id => document.getElementById(id);
 const el = {
-  drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("status"),
-  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), useGitignore: $("useGitignore"), skipNoise: $("skipNoise"), useOcr: $("useOcr"),
-  result: $("result"), rootName: $("rootName"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
-  statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"),
-  tree: $("tree"), skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"),
-  skippedList: $("skippedList"), preview: $("preview"), previewNote: $("previewNote")
+  drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("statusText"), statusBtn: $("statusBtn"),
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), partTokens: $("partTokens"),
+  useGitignore: $("useGitignore"), skipNoise: $("skipNoise"), useOcr: $("useOcr"), resetSettings: $("resetSettings"),
+  result: $("result"), rootName: $("rootName"), actions: $("actions"), copyBtn: $("copyBtn"), dlBtn: $("dlBtn"), againBtn: $("againBtn"),
+  statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"), statTokens: $("statTokens"),
+  sizeNote: $("sizeNote"), parts: $("parts"), partsList: $("partsList"), dlAllBtn: $("dlAllBtn"), partsTitle: $("partsTitle"),
+  filesList: $("filesList"), filesNote: $("filesNote"), viewBtns: [...document.querySelectorAll("[data-view]")],
+  skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"), skippedList: $("skippedList"),
+  preview: $("preview"), previewNote: $("previewNote")
 };
 
-function setStatus(msg, isErr){
+let statusAction = null, reading = false;
+function setStatus(msg, isErr, action){
+  if (!action && reading) action = "stop";   // keep Stop available while files are being read
   el.status.textContent = msg;
-  el.status.classList.toggle("err", !!isErr);
+  el.status.parentElement.classList.toggle("err", !!isErr);
+  statusAction = action || null;
+  el.statusBtn.hidden = !action;
+  if (action === "stop") el.statusBtn.textContent = "Stop";
+  if (action === "resume") el.statusBtn.textContent = "Read the rest";
 }
+function showStop(on){
+  reading = on;
+  if (on) { statusAction = "stop"; el.statusBtn.textContent = "Stop"; el.statusBtn.hidden = false; }
+  else if (statusAction === "stop") { statusAction = null; el.statusBtn.hidden = true; }
+}
+el.statusBtn.addEventListener("click", () => {
+  if (statusAction === "stop") { cancelRequested = true; reading = false; statusAction = null; el.statusBtn.hidden = true; el.status.textContent = "Stopping after the current file…"; }
+  else if (statusAction === "resume") { readStopped = false; setStatus(""); rebuild(); }
+});
 function fmtBytes(n){
   if (n < 1024) return n + " B";
   if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
   return (n / 1048576).toFixed(2) + " MB";
 }
+const rebuild = () => build().catch(err => setStatus("Something went wrong while bundling: " + (err && err.message || err), true));
+let debounce;
+const scheduleRebuild = ms => { clearTimeout(debounce); debounce = setTimeout(rebuild, ms); };
 
+/* ----- Results ----- */
+const COMFORTABLE = 100000, TOO_BIG = 200000, SUGGESTED_PART = 100000;
 const PREVIEW_CHARS = 60000;
-function render({ tree, included, skipped, fileCount, bytes }){
+function render({ included, skipped, fileCount }){
   el.result.hidden = false;
   el.rootName.textContent = root.name;
   el.statIncluded.textContent = included.toLocaleString();
   el.statSkipped.textContent = fileCount.toLocaleString();
-  el.statSize.textContent = fmtBytes(bytes);
-  el.dlBtn.textContent = "Download " + state.fileName;
-  el.tree.textContent = tree;
+  el.statSize.textContent = fmtBytes(state.bytes);
+  el.statTokens.textContent = "≈ " + fmtTokens(state.tokens);
 
-  el.skippedList.replaceChildren();
-  for (const s of skipped) {
+  // How the size compares with what chat models can read
+  el.sizeNote.replaceChildren();
+  el.sizeNote.className = "size-note";
+  if (state.parts) {
+    el.sizeNote.textContent = `Split into ${state.parts.length} parts of up to ${fmtTokens(getSettings().partTokens)} tokens. Paste or upload them in order.`;
+  } else if (state.tokens > TOO_BIG) {
+    el.sizeNote.classList.add("bad");
+    el.sizeNote.append("Too large for most chat models to read at once. Untick folders you don’t need below, or ");
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "link"; b.textContent = "split it into parts";
+    b.addEventListener("click", () => { el.partTokens.value = SUGGESTED_PART; saveSettings(); rebuild(); });
+    el.sizeNote.append(b, ".");
+  } else if (state.tokens > COMFORTABLE) {
+    el.sizeNote.classList.add("warn");
+    el.sizeNote.textContent = "Near the limit of many chat models. If a chat says it’s too long, untick files you don’t need.";
+  } else {
+    el.sizeNote.textContent = "Fits comfortably in most chat models.";
+  }
+
+  // One bundle, or a list of parts
+  const parts = state.parts;
+  el.copyBtn.hidden = el.dlBtn.hidden = !!parts;
+  el.parts.hidden = !parts;
+  el.dlBtn.textContent = "Download";
+  if (parts) {
+    el.partsTitle.textContent = `${parts.length} parts`;
+    el.partsList.replaceChildren(...parts.map((p, i) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "part-name";
+      name.textContent = `Part ${i + 1}`;
+      const meta = document.createElement("span");
+      meta.className = "part-meta";
+      meta.textContent = `≈ ${fmtTokens(p.tokens)} tokens, ${fmtBytes(p.bytes)}`;
+      const copy = document.createElement("button");
+      copy.type = "button"; copy.className = "btn small"; copy.textContent = "Copy";
+      copy.addEventListener("click", () => copyText(p.text, copy));
+      const dl = document.createElement("button");
+      dl.type = "button"; dl.className = "btn small secondary"; dl.textContent = "Download";
+      dl.addEventListener("click", () => download(partName(state.fileName, i + 1, parts.length), p.text));
+      li.append(name, meta, copy, dl);
+      return li;
+    }));
+  }
+
+  el.skippedList.replaceChildren(...skipped.map(s => {
     const li = document.createElement("li");
     const code = document.createElement("code"); code.textContent = s.rel;
     const span = document.createElement("span"); span.textContent = s.reason;
     li.append(code, span);
-    el.skippedList.append(li);
-  }
+    return li;
+  }));
   el.skippedBlock.hidden = skipped.length === 0;
   el.skippedSummary.textContent = `Skipped (${skipped.length})`;
 
-  const out = state.output;
+  const out = parts ? parts[0].text : state.output;
   el.preview.textContent = out.length > PREVIEW_CHARS ? out.slice(0, PREVIEW_CHARS) : out;
   el.previewNote.textContent = out.length > PREVIEW_CHARS
-    ? `Showing the first ${PREVIEW_CHARS.toLocaleString()} characters. The download has everything.` : "";
+    ? `Showing the first ${PREVIEW_CHARS.toLocaleString()} characters${parts ? " of part 1" : ""}. Copy or download to get everything.`
+    : (parts ? "Showing part 1." : "");
+
+  refreshFilesPanel();
 }
 
+/* ----- Files panel: tick and untick what goes in ----- */
+let filesView = "tree";
+const expanded = new Set(), rowRefs = new Map(), dirNodes = new Map();
+function svgIcon(path){
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", path); s.append(p);
+  return s;
+}
+function makeRow(node, depth){
+  const row = document.createElement("div");
+  row.className = "frow " + node.type;
+  row.style.setProperty("--depth", depth);
+  row.dataset.rel = node.rel;
+  row.dataset.type = node.type;
+  if (node.type === "dir") {
+    const tw = document.createElement("button");
+    tw.type = "button"; tw.className = "twist";
+    tw.setAttribute("aria-expanded", expanded.has(node.rel) ? "true" : "false");
+    tw.setAttribute("aria-label", (expanded.has(node.rel) ? "Collapse " : "Expand ") + node.name);
+    tw.append(svgIcon("M6 3.5 10.5 8 6 12.5"));
+    row.append(tw);
+  } else {
+    const sp = document.createElement("span"); sp.className = "twist-space"; row.append(sp);
+  }
+  const label = document.createElement("label");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  const nm = document.createElement("span");
+  nm.className = "nm";
+  nm.textContent = node.type === "dir" ? node.name + "/" : node.name;
+  label.append(cb, nm);
+  const meta = document.createElement("span");
+  meta.className = "fmeta";
+  row.append(label, meta);
+  rowRefs.set(node.type + ":" + node.rel, { row, cb, meta, node });
+  return row;
+}
+const MAX_ROWS_PER_FOLDER = 1000;
+function renderChildren(container, node, depth){
+  const kids = node.children.slice(0, MAX_ROWS_PER_FOLDER);
+  for (const c of kids) {
+    container.append(makeRow(c, depth));
+    if (c.type === "dir") {
+      const box = document.createElement("div");
+      box.className = "fkids";
+      box.dataset.for = c.rel;
+      if (expanded.has(c.rel)) renderChildren(box, c, depth + 1); else box.hidden = true;
+      container.append(box);
+    }
+  }
+  if (node.children.length > kids.length) {
+    const more = document.createElement("div");
+    more.className = "frow more";
+    more.style.setProperty("--depth", depth);
+    more.textContent = `…and ${(node.children.length - kids.length).toLocaleString()} more. Use the Largest view to find them.`;
+    container.append(more);
+  }
+}
+function renderFilesPanel(){
+  rowRefs.clear(); dirNodes.clear();
+  (function index(n){ dirNodes.set(n.rel, n); for (const c of n.children) if (c.type === "dir") index(c); })(model);
+  if (!expanded.size && model.fileRels.length <= 300) for (const c of model.children) if (c.type === "dir") expanded.add(c.rel);
+  el.filesList.replaceChildren();
+  if (filesView === "tree") {
+    if (!model.children.length) { el.filesList.innerHTML = '<p class="empty">No files to show.</p>'; return; }
+    renderChildren(el.filesList, model, 0);
+  }
+}
+function dirStats(){
+  const stats = new Map();
+  (function walk(n){
+    let bytes = 0, tokens = 0, off = 0;
+    for (const c of n.children) {
+      if (c.type === "dir") { const s = walk(c); bytes += s.bytes; tokens += s.tokens; off += s.off; }
+      else {
+        if (excluded.has(c.rel)) off++;
+        const i = lastInfo.get(c.rel);
+        if (i && i.status === "included") { bytes += i.bytes; tokens += i.tokens; }
+      }
+    }
+    const s = { bytes, tokens, off };
+    stats.set(n.rel, s);
+    return s;
+  })(model);
+  return stats;
+}
+function refreshFilesPanel(){
+  if (!model) return;
+  const offCount = model.fileRels.filter(r => excluded.has(r)).length;
+  el.filesNote.replaceChildren();
+  if (offCount) {
+    el.filesNote.append(`${offCount.toLocaleString()} file${offCount === 1 ? "" : "s"} unticked${restoredCount ? " (remembered from last time)" : ""}. `);
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "link"; b.textContent = "Tick all";
+    b.addEventListener("click", () => { excluded.clear(); restoredCount = 0; saveExclusions(); refreshFilesPanel(); scheduleRebuild(0); });
+    el.filesNote.append(b);
+  } else el.filesNote.textContent = "Untick files or folders to leave them out of the bundle.";
+
+  if (filesView === "size") { renderSizeView(); return; }
+  const stats = dirStats();
+  for (const { row, cb, meta, node } of rowRefs.values()) {
+    if (node.type === "dir") {
+      const s = stats.get(node.rel);
+      const all = node.fileRels.length;
+      cb.checked = s.off < all || all === 0;
+      cb.indeterminate = s.off > 0 && s.off < all;
+      row.classList.toggle("off", all > 0 && s.off === all);
+      meta.textContent = s.bytes ? `${fmtBytes(s.bytes)} · ${fmtTokens(s.tokens)} tokens` : "";
+      meta.classList.remove("reason");
+    } else {
+      const i = lastInfo.get(node.rel) || {};
+      const off = excluded.has(node.rel);
+      cb.checked = !off;
+      row.classList.toggle("off", off);
+      row.classList.toggle("skip", i.status === "skipped");
+      meta.classList.toggle("reason", i.status === "skipped");
+      meta.textContent = off ? "Unticked"
+        : i.status === "included" ? `${fmtBytes(i.bytes)} · ${fmtTokens(i.tokens)} tokens`
+        : i.status === "skipped" ? i.reason : "";
+      meta.title = i.status === "skipped" ? i.reason : "";
+    }
+  }
+}
+const SIZE_VIEW_ROWS = 300;
+function renderSizeView(){
+  const focused = document.activeElement && document.activeElement.closest(".frow");
+  const focusRel = focused ? focused.dataset.rel : null;
+  const rows = [];
+  let total = 0;
+  for (const [rel, i] of lastInfo) {
+    if (i.bytes == null) continue;
+    rows.push({ rel, ...i });
+    if (i.status === "included") total += i.bytes;
+  }
+  rows.sort((a, b) => b.bytes - a.bytes || cmp(a.rel, b.rel));   // stable order whether ticked or not
+  el.filesList.replaceChildren();
+  rowRefs.clear();
+  if (!rows.length) { el.filesList.innerHTML = '<p class="empty">No readable files yet.</p>'; return; }
+  for (const r of rows.slice(0, SIZE_VIEW_ROWS)) {
+    const row = document.createElement("div");
+    row.className = "frow file sized" + (r.status === "unticked" ? " off" : "");
+    row.dataset.rel = r.rel; row.dataset.type = "file";
+    const label = document.createElement("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = r.status !== "unticked";
+    const nm = document.createElement("span");
+    nm.className = "nm"; nm.textContent = r.rel;
+    label.append(cb, nm);
+    const bar = document.createElement("span");
+    bar.className = "bar";
+    const fill = document.createElement("i");
+    fill.style.width = (r.status === "included" && total ? Math.max(1, 100 * r.bytes / total) : 0) + "%";
+    bar.append(fill);
+    const meta = document.createElement("span");
+    meta.className = "fmeta";
+    meta.textContent = r.status === "unticked" ? `${fmtBytes(r.bytes)} · unticked`
+      : `${fmtBytes(r.bytes)} · ${fmtTokens(r.tokens)} tokens · ${total ? Math.round(100 * r.bytes / total) : 0}%`;
+    row.append(label, bar, meta);
+    el.filesList.append(row);
+    if (r.rel === focusRel) cb.focus();
+  }
+  if (rows.length > SIZE_VIEW_ROWS) {
+    const more = document.createElement("p");
+    more.className = "empty";
+    more.textContent = `Showing the ${SIZE_VIEW_ROWS} largest of ${rows.length.toLocaleString()} files.`;
+    el.filesList.append(more);
+  }
+}
+el.filesList.addEventListener("change", e => {
+  const cb = e.target.closest("input[type=checkbox]");
+  if (!cb) return;
+  const row = cb.closest(".frow");
+  const rel = row.dataset.rel;
+  if (row.dataset.type === "dir") {
+    const node = dirNodes.get(rel);
+    for (const r of node.fileRels) cb.checked ? excluded.delete(r) : excluded.add(r);
+  } else cb.checked ? excluded.delete(rel) : excluded.add(rel);
+  restoredCount = 0;
+  saveExclusions();
+  if (filesView === "tree") refreshFilesPanel();   // instant feedback; sizes update after the rebuild
+  scheduleRebuild(150);
+});
+el.filesList.addEventListener("click", e => {
+  const tw = e.target.closest(".twist");
+  if (!tw) return;
+  const row = tw.closest(".frow");
+  const rel = row.dataset.rel;
+  const box = row.nextElementSibling;
+  const open = !expanded.has(rel);
+  if (open) {
+    expanded.add(rel);
+    if (!box.childElementCount) { renderChildren(box, dirNodes.get(rel), +row.style.getPropertyValue("--depth") + 1); refreshFilesPanel(); }
+  } else expanded.delete(rel);
+  box.hidden = !open;
+  tw.setAttribute("aria-expanded", String(open));
+  tw.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + dirNodes.get(rel).name);
+});
+el.viewBtns.forEach(b => b.addEventListener("click", () => {
+  filesView = b.dataset.view;
+  el.viewBtns.forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  if (filesView === "tree") renderFilesPanel();
+  refreshFilesPanel();
+}));
+
+/* ----- Copy and download ----- */
+async function copyText(text, btn){
+  try {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.append(ta); ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (!ok) throw new Error("copy blocked");
+    }
+    const old = btn.textContent;
+    btn.textContent = "Copied";
+    btn.classList.add("done");
+    setTimeout(() => { btn.textContent = old; btn.classList.remove("done"); }, 1800);
+  } catch {
+    setStatus("Your browser blocked copying. Use Download instead.", true);
+  }
+}
+function download(name, text){
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+el.copyBtn.addEventListener("click", () => { if (state.output) copyText(state.output, el.copyBtn); });
+el.dlBtn.addEventListener("click", () => { if (state.output) download(state.fileName, state.output); });
+el.dlAllBtn.addEventListener("click", async () => {
+  const parts = state.parts;
+  if (!parts) return;
+  for (let i = 0; i < parts.length; i++) {
+    download(partName(state.fileName, i + 1, parts.length), parts[i].text);
+    await new Promise(r => setTimeout(r, 400));   // browsers drop downloads fired all at once
+  }
+});
+
+/* ----- Remembered settings and unticked files ----- */
+const STORE_KEY = "bundlefiles:v1";
+function readStore(){ try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } }
+function writeStore(s){ try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch { /* private mode or full */ } }
+function applySettings(v){
+  el.outName.value = v.outName; el.maxFile.value = v.maxFile; el.maxTotal.value = v.maxTotal;
+  el.format.value = FORMATS[v.format] ? v.format : "xml"; el.partTokens.value = v.partTokens;
+  el.useGitignore.checked = v.gitignore; el.skipNoise.checked = v.skipNoise; el.useOcr.checked = v.ocr;
+}
+function saveSettings(){
+  const s = readStore();
+  s.settings = {
+    outName: el.outName.value, maxFile: el.maxFile.value, maxTotal: el.maxTotal.value, format: el.format.value,
+    partTokens: el.partTokens.value, gitignore: el.useGitignore.checked, skipNoise: el.skipNoise.checked, ocr: el.useOcr.checked
+  };
+  writeStore(s);
+}
+function saveExclusions(){
+  if (!root) return;
+  const s = readStore();
+  const map = s.unticked || {};
+  delete map[root.name];
+  if (excluded.size) map[root.name] = [...excluded].slice(0, 5000);
+  const names = Object.keys(map);
+  for (const n of names.slice(0, Math.max(0, names.length - 30))) delete map[n];   // keep the 30 most recent folders
+  s.unticked = map;
+  writeStore(s);
+}
+applySettings({ ...DEFAULTS, ...(readStore().settings || {}) });
+el.resetSettings.addEventListener("click", () => {
+  applySettings(DEFAULTS);
+  const s = readStore(); delete s.settings; writeStore(s);
+  if (root) rebuild();
+});
+
+/* ----- Loading a folder ----- */
 async function loadFromFileList(fileList){
   const files = [...fileList];
   if (!files.length) return;
@@ -2000,12 +2570,21 @@ async function loadFromDrop(dt){
 }
 
 async function afterLoad(){
-  extractCache.clear();
-  fnCache.clear();
+  extractCache.clear(); blockCache.clear(); fnCache.clear(); expanded.clear();
+  model = null; modelKey = ""; lastInfo = new Map();
+  cancelRequested = false; readStopped = false;
+  filesView = "tree";
+  el.viewBtns.forEach(x => x.setAttribute("aria-pressed", String(x.dataset.view === "tree")));
+  const saved = (readStore().unticked || {})[root.name] || [];
+  excluded = new Set(saved);
   setStatus("Reading .gitignore files…");
   await loadGitignores(root);
-  try { await build(); }
-  catch (err) { setStatus("Something went wrong while bundling: " + (err && err.message || err), true); }
+  try {
+    await build();
+    restoredCount = model ? model.fileRels.filter(r => excluded.has(r)).length : 0;
+    refreshFilesPanel();
+    el.result.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) { setStatus("Something went wrong while bundling: " + (err && err.message || err), true); }
 }
 
 el.pickBtn.addEventListener("click", () => el.input.click());
@@ -2030,53 +2609,15 @@ window.addEventListener("drop", async e => {
   catch (err) { setStatus("Couldn’t read what you dropped: " + (err && err.message || err), true); }
 });
 
-// Rebuild when settings change
-let debounce;
-[el.outName, el.maxFile, el.maxTotal].forEach(inp => inp.addEventListener("input", () => {
-  clearTimeout(debounce);
-  debounce = setTimeout(() => { if (root) build().catch(err => setStatus(String(err), true)); }, 400);
+// Rebuild (and remember) when settings change
+[el.outName, el.maxFile, el.maxTotal, el.partTokens].forEach(inp => inp.addEventListener("input", () => {
+  saveSettings();
+  if (root) scheduleRebuild(400);
 }));
-[el.useGitignore, el.skipNoise, el.useOcr].forEach(box => box.addEventListener("change", () => {
-  clearTimeout(debounce);
-  if (root) build().catch(err => setStatus(String(err), true));
+[el.format, el.useGitignore, el.skipNoise, el.useOcr].forEach(inp => inp.addEventListener("change", () => {
+  saveSettings();
+  if (root) scheduleRebuild(0);
 }));
-
-/* ---------- Download ---------- */
-const hasClaude = !!(window.claude && typeof window.claude.use === "function");
-const downloadsReady = hasClaude ? window.claude.use("downloads").catch(() => null) : Promise.resolve(null);
-
-function blobDownload(name, text){
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url; a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
-el.dlBtn.addEventListener("click", async () => {
-  if (!state.output) return;
-  const name = state.fileName;
-  if (!hasClaude) { blobDownload(name, state.output); setStatus("Downloaded " + name); return; }
-  el.dlBtn.disabled = true;
-  setStatus("Preparing download…");
-  try {
-    const dl = await downloadsReady;
-    if (!dl) {
-      setStatus("Saving files isn’t available in this view. Open this page on its own in claude.ai to download.", true);
-      return;
-    }
-    await dl.save({ filename: name, data: new Blob([state.output], { type: "text/plain" }) });
-    setStatus("Saved " + name);
-  } catch (err) {
-    const code = err && err.code;
-    if (code === "declined") setStatus("Download cancelled.");
-    else if (code === "rate_limited") setStatus("A save prompt is already open. Try again in a moment.", true);
-    else if (code === "host_unavailable") setStatus("This app can’t save files. Open the page in a browser or on a computer to download.", true);
-    else setStatus("Couldn’t save the file" + (err && err.message ? ": " + err.message : "."), true);
-  } finally {
-    el.dlBtn.disabled = false;
-  }
-});
 })();
 </script>
 </body>
