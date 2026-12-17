@@ -984,6 +984,64 @@ async function extractEml(file){
   return renderEmail(s, 0);
 }
 
+/* ----- Mailbox exports (.mbox) ----- */
+async function extractMbox(file){
+  const s = latin1(new Uint8Array(await file.arrayBuffer()));
+  if (!/^From /.test(s)) return null;   // not an mbox: read as plain text
+  // Each message starts with a "From " line at the start of a line
+  const messages = s.split(/\r?\n(?=From [^\r\n]*\r?\n)/).map(m => m.replace(/^From [^\r\n]*\r?\n/, ""));
+  const blocks = [];
+  messages.forEach((m, k) => {
+    const unescaped = m.replace(/^>(>*From )/gm, "$1");   // mboxrd escaping
+    const t = pyStrip(renderEmail(unescaped, 0));
+    if (t) blocks.push(`[Email ${k + 1} of ${messages.length}]\n${t}`);
+  });
+  return blocks.join("\n\n");
+}
+
+/* ----- Saved web pages (.mht, .mhtml) ----- */
+async function extractMht(file){
+  const s = latin1(new Uint8Array(await file.arrayBuffer()));
+  const { headers, body } = splitMime(s);
+  const ct = headers["content-type"] || "";
+  if (!ct) return null;
+  let html = null;
+  (function find(h, b){
+    if (html !== null) return;
+    const type = (h["content-type"] || "text/plain").split(";")[0].trim().toLowerCase();
+    if (type.startsWith("multipart/")) {
+      const boundary = mimeParam(h["content-type"], "boundary");
+      if (!boundary) return;
+      for (const chunk of b.split("--" + boundary).slice(1)) {
+        if (chunk.startsWith("--")) break;
+        const part = splitMime(chunk.replace(/^[ \t]*\r?\n/, ""));
+        find(part.headers, part.body);
+      }
+    } else if (type === "text/html") {
+      html = decodeCharset(decodeTransfer(b, h["content-transfer-encoding"]), mimeParam(h["content-type"], "charset"));
+    }
+  })(headers, body);
+  if (html === null) return null;
+  const title = decodeHeaderWords(headers["subject"] || "");
+  const url = headers["snapshot-content-location"] || headers["content-location"] || "";
+  const lines = [];
+  if (title) lines.push(`Page: ${title}`);
+  if (url) lines.push(`URL: ${url}`);
+  return [lines.join("\n"), htmlToText(html)].filter(Boolean).join("\n\n");
+}
+
+/* ----- Embedded base64 data in text files ----- */
+// Inline images and blobs (data URIs, long base64 runs) are noise to an LLM and eat the size limit
+function stripEmbeddedData(text){
+  return text
+    .replace(/data:([a-z]+\/[a-z0-9.+-]+)?(?:;[a-z0-9-]+=[^;,"'\s)]*)*;base64,[A-Za-z0-9+/=\r\n]{100,}/gi, (m, type) => {
+      const kind = !type ? "data" : type.toLowerCase().startsWith("image/") ? "image" : type.toLowerCase();
+      return `[embedded ${kind}, ${Math.max(1, Math.round(m.length * 0.75 / 1024))} KB]`;
+    })
+    .replace(/[A-Za-z0-9+/]{1000,}={0,2}/g, m => (/[a-z]/.test(m) && /[A-Z]/.test(m) && /\d/.test(m))
+      ? `[base64 data, ${Math.round(m.length * 0.75 / 1024)} KB]` : m);
+}
+
 /* ----- Outlook email (.msg) ----- */
 const RTF_PREBUF = "{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss \\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx";
 function decompressRtf(data){   // Outlook's compressed RTF (MS-OXRTFCP)
@@ -1526,7 +1584,7 @@ const SPECIAL_EXTRACTORS = {
   ".pdf": extractPdf,
   ".docx": extractDocx, ".docm": extractDocx, ".doc": extractDoc, ".dot": extractDoc, ".rtf": extractRtf,
   ".odt": extractOdt, ".odp": extractOdp, ".ppt": extractPpt, ".pps": extractPpt, ".pot": extractPpt,
-  ".eml": extractEml, ".msg": extractMsg,
+  ".eml": extractEml, ".msg": extractMsg, ".mbox": extractMbox, ".mht": extractMht, ".mhtml": extractMht,
   ".pptx": extractPptx, ".pptm": extractPptx,
   ".xlsx": extractSheet, ".xlsm": extractSheet, ".xlsb": extractSheet, ".xls": extractSheet, ".ods": extractSheet
 };
@@ -1561,7 +1619,7 @@ async function extractPlainOrFallback(entry, maxBytes){
     let text;
     try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw); }
     catch { text = new TextDecoder("windows-1252").decode(raw); }  // cp1252 / latin-1 fallback
-    const cleaned = pyStrip(text);
+    const cleaned = pyStrip(stripEmbeddedData(text));
     return cleaned ? { content: cleaned } : { content: null, reason: "Only whitespace" };
   }
 

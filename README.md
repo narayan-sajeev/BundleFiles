@@ -47,10 +47,12 @@ Chrome, Edge, Firefox, and Safari all support **Choose folder**. Dragging a fold
    | PowerPoint (`.pptx`, `.pptm`) | Each slide's text in order, including tables and SmartArt, plus speaker notes; hidden slides are labeled |
    | Old PowerPoint (`.ppt`, `.pps`, `.pot`) | Each slide's text in order, plus speaker notes |
    | Email (`.eml`, `.msg`) | Sender, recipients, date, subject, attachment names, and the message body (plain text preferred over HTML); forwarded emails are included |
+   | Mailbox exports (`.mbox`) | Every email in the file, numbered, in the same format as above |
+   | Saved web pages (`.mht`, `.mhtml`) | Page title, address, and the page's readable text with tables |
    | Spreadsheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`) | Every sheet as tab-separated rows, with values shown as formatted (`12.5%`, `$1,200`), dates as `YYYY-MM-DD`, and the formula itself when a cell has no saved result |
    | Jupyter notebooks (`.ipynb`) | Markdown cells, code cells, and text output; image output is omitted and long output is shortened |
 
-4. **Everything else**: decodes text-like files as UTF-8 with a Windows-1252 fallback, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files. Every skipped file is listed on the page with the reason.
+4. **Everything else**: decodes text-like files as UTF-8 with a Windows-1252 fallback, replaces inline base64 data (such as `data:image/png;base64,…` images) with a short placeholder like `[embedded image, 4 KB]`, falls back to printable ASCII runs on unknown files when viable, and skips binary or unreadable files. Every skipped file is listed on the page with the reason.
 
 ## Limitations
 
