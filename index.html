@@ -148,13 +148,15 @@ details.settings{margin-top:22px}
 #result[hidden]{display:none}
 .result-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
 h2{font-size:1.625rem;font-weight:700;letter-spacing:-.02em;line-height:1.15;margin:0;word-break:break-word}
+.result-title{min-width:0}
+.summary{margin:4px 0 0;color:var(--muted);font-size:.9375rem}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:22px 0 0;padding:16px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .stats div{display:flex;flex-direction:column;gap:2px;padding:0 16px;border-left:1px solid var(--line)}
 .stats div:first-child{padding-left:0;border-left:0}
 .stats dt{font-size:.8125rem;color:var(--muted)}
 .stats dd{margin:0;font-size:1.5rem;font-weight:600;letter-spacing:-.02em;line-height:1.25}
-.size-note{position:relative;margin:16px 0 0;padding-left:18px;font-size:.9375rem;color:var(--muted);max-width:68ch}
-.size-note::before{content:"";position:absolute;left:1px;top:.5em;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.size-note{position:relative;margin:18px 0 0;padding-left:18px;font-size:.9375rem;color:var(--muted);max-width:68ch}
+.size-note::before{content:"";position:absolute;left:1px;top:.55em;width:8px;height:8px;border-radius:50%;background:var(--accent)}
 .size-note.warn{color:var(--warn)} .size-note.warn::before{background:var(--warn-dot)}
 .size-note.bad{color:var(--bad);font-weight:600} .size-note.bad::before{background:var(--bad-dot)}
 .output-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:16px 0 0}
@@ -164,13 +166,18 @@ h3{font-size:1rem;font-weight:700;letter-spacing:-.01em;margin:0}
 .section-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:32px 0 10px}
 
 /* Parts */
+.parts h3{margin:24px 0 10px}
 .parts-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .parts-list li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 12px 10px 16px;border-top:1px solid var(--line)}
 .parts-list li:first-child{border-top:0}
 .part-name{font-weight:600;min-width:4.5em}
 .part-meta{color:var(--muted);font-size:.875rem;flex:1}
 
-/* Files */
+/* Files, behind their disclosure */
+.more{margin-top:24px;padding-top:6px;border-top:1px solid var(--line)}
+.more details.block{margin-top:14px}
+.files-body{margin-top:12px}
+.files-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px}
 .files-note{margin:0 0 10px;font-size:.875rem;color:var(--muted)}
 .filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 10px}
 .filter-field{position:relative;flex:1 1 260px;max-width:440px}
@@ -218,7 +225,7 @@ ul.skipped li:first-child{border-top:0}
 ul.skipped code{font-size:.8125rem;word-break:break-all}
 ul.skipped span{color:var(--muted)}
 pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pre;color:var(--ink)}
-#result details.block:first-of-type{margin-top:28px}
+
 
 /* ----- Footer ----- */
 .site-foot{max-width:800px;margin:0 auto;padding:0 24px 48px;color:var(--faint);font-size:.875rem}
@@ -307,61 +314,52 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
 
   <section id="result" hidden aria-labelledby="rootName">
     <div class="result-head">
-      <h2 id="rootName"></h2>
+      <div class="result-title">
+        <h2 id="rootName"></h2>
+        <p class="summary" id="summary"></p>
+      </div>
       <div class="row" id="actions">
         <button class="btn primary" id="copyBtn" type="button">Copy</button>
         <button class="btn" id="dlBtn" type="button">Download</button>
       </div>
     </div>
-    <dl class="stats">
-      <div><dt>Files included</dt><dd id="statIncluded">0</dd></div>
-      <div><dt>Files skipped</dt><dd id="statSkipped">0</dd></div>
-      <div><dt>Size</dt><dd id="statSize">0</dd></div>
-      <div><dt>Tokens</dt><dd id="statTokens">0</dd></div>
-    </dl>
     <p class="size-note" id="sizeNote"></p>
-    <div class="output-row" id="outputRow" hidden>
-      <span class="output-label" id="outputLabel">Output</span>
-      <div class="seg" role="group" aria-labelledby="outputLabel">
-        <button type="button" data-mode="one" aria-pressed="true">One file</button>
-        <button type="button" data-mode="parts" aria-pressed="false">Split into parts</button>
-      </div>
-    </div>
 
     <section class="parts" id="parts" hidden aria-labelledby="partsTitle">
-      <div class="section-head"><h3 id="partsTitle">Parts</h3></div>
+      <h3 id="partsTitle">Parts</h3>
       <ol class="parts-list" id="partsList"></ol>
     </section>
 
-    <section class="files" aria-labelledby="filesTitle">
-      <div class="section-head">
-        <h3 id="filesTitle">Files</h3>
-        <div class="seg" role="group" aria-label="View files by">
-          <button type="button" data-view="tree" aria-pressed="true">Folders</button>
-          <button type="button" data-view="size" aria-pressed="false">Largest</button>
+    <div class="more">
+      <details class="block" id="filesBlock">
+        <summary id="filesSummary">Choose which files to include</summary>
+        <div class="files-body">
+          <div class="files-tools">
+            <div class="filter-field">
+              <input type="search" id="filterInput" placeholder="Filter, e.g. test or .csv" aria-label="Filter files by path" autocomplete="off" spellcheck="false">
+              <button type="button" class="filter-clear" id="filterClear" aria-label="Clear filter" hidden>×</button>
+            </div>
+            <div class="seg" role="group" aria-label="View files by">
+              <button type="button" data-view="tree" aria-pressed="true">Folders</button>
+              <button type="button" data-view="size" aria-pressed="false">Largest</button>
+            </div>
+          </div>
+          <p class="files-note"><span id="filesNote"></span> <button type="button" class="link" id="bulkBtn" hidden></button></p>
+          <div class="scroll files-list" id="filesList"></div>
         </div>
-      </div>
-      <p class="files-note" id="filesNote"></p>
-      <div class="filter-bar">
-        <div class="filter-field">
-          <input type="search" id="filterInput" placeholder="Filter, e.g. test or .csv" aria-label="Filter files by path" autocomplete="off" spellcheck="false">
-          <button type="button" class="filter-clear" id="filterClear" aria-label="Clear filter" hidden>×</button>
-        </div>
-        <button type="button" class="link" id="bulkBtn" hidden></button>
-      </div>
-      <div class="scroll files-list" id="filesList"></div>
-    </section>
+      </details>
 
-    <details class="block" id="skippedBlock">
-      <summary id="skippedSummary">Skipped</summary>
-      <div class="scroll"><ul class="skipped" id="skippedList"></ul></div>
-    </details>
+      <details class="block" id="skippedBlock">
+        <summary id="skippedSummary">Skipped files</summary>
+        <div class="scroll"><ul class="skipped" id="skippedList"></ul></div>
+      </details>
 
-    <details class="block">
-      <summary>Preview the bundle</summary>
-      <div class="scroll"><pre id="preview"></pre></div>
-      <p class="hint" id="previewNote"></p>
-    </details>
+      <details class="block">
+        <summary>Preview the bundle</summary>
+        <div class="scroll"><pre id="preview"></pre></div>
+        <p class="hint" id="previewNote"></p>
+      </details>
+    </div>
   </section>
 </main>
 <footer class="site-foot">
@@ -2273,10 +2271,9 @@ async function build(){
 const $ = id => document.getElementById(id);
 const el = {
   drop: $("drop"), pickBtn: $("pickBtn"), input: $("folderInput"), status: $("statusText"), statusBtn: $("statusBtn"),
-  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), outputRow: $("outputRow"), modeBtns: [...document.querySelectorAll("[data-mode]")],
+  outName: $("outName"), maxFile: $("maxFile"), maxTotal: $("maxTotal"), format: $("format"), filesBlock: $("filesBlock"), filesSummary: $("filesSummary"), summary: $("summary"),
   useGitignore: $("useGitignore"), skipNoise: $("skipNoise"), useOcr: $("useOcr"), resetSettings: $("resetSettings"),
   result: $("result"), rootName: $("rootName"), actions: $("actions"), copyBtn: $("copyBtn"), dlBtn: $("dlBtn"), dropTitle: $("dropTitle"),
-  statIncluded: $("statIncluded"), statSkipped: $("statSkipped"), statSize: $("statSize"), statTokens: $("statTokens"),
   sizeNote: $("sizeNote"), parts: $("parts"), partsList: $("partsList"), partsTitle: $("partsTitle"),
   filesList: $("filesList"), filesNote: $("filesNote"), filterInput: $("filterInput"), filterClear: $("filterClear"), bulkBtn: $("bulkBtn"), viewBtns: [...document.querySelectorAll("[data-view]")],
   skippedBlock: $("skippedBlock"), skippedSummary: $("skippedSummary"), skippedList: $("skippedList"),
@@ -2322,26 +2319,26 @@ function render({ included, skipped, fileCount }){
   el.dropTitle.textContent = "Drop another folder here";
   el.pickBtn.textContent = "Choose folder";
   el.rootName.textContent = root.name;
-  el.statIncluded.textContent = included.toLocaleString();
-  el.statSkipped.textContent = fileCount.toLocaleString();
-  el.statSize.textContent = fmtBytes(state.bytes);
-  el.statTokens.textContent = "≈ " + fmtTokens(state.tokens);
+  el.summary.textContent = `${included.toLocaleString()} file${included === 1 ? "" : "s"}, ${fmtBytes(state.bytes)}, about ${fmtTokens(state.tokens)} tokens`;
 
   // What paid chat plans can read at once (December 2026): the largest windows are 1M tokens,
   // the tightest reasoning modes take about 128K of input, and fast modes about 16K.
   el.sizeNote.replaceChildren();
   el.sizeNote.className = "size-note";
-  const splitLink = text => {
+  const action = (text, fn) => {
     const b = document.createElement("button");
     b.type = "button"; b.className = "link"; b.textContent = text;
-    b.addEventListener("click", () => setSplitMode("parts", true));
+    b.addEventListener("click", fn);
     return b;
   };
+  const splitLink = text => action(text, () => setSplitMode("parts"));
+  const pickLink = text => action(text, () => { el.filesBlock.open = true; el.filesBlock.scrollIntoView({ behavior: "smooth", block: "start" }); });
   if (state.parts) {
-    el.sizeNote.textContent = "Each part fits in any major chat app on a paid plan. Paste or upload them in order, one per message.";
+    el.sizeNote.append(`Split into ${state.parts.length} parts so each fits in any major chat app on a paid plan. Paste or upload them in order, one per message. `,
+      action("Keep it as one file", () => setSplitMode("one")));
   } else if (state.tokens > ONE_MILLION_SAFE) {
     el.sizeNote.classList.add("bad");
-    el.sizeNote.append("Too large for any chat app to read at once. Untick folders you don’t need below, or ", splitLink("split it into parts"), ".");
+    el.sizeNote.append("Too large for any chat app to read at once. ", pickLink("Leave out files you don’t need"), " or ", splitLink("split it into parts"), ".");
   } else if (state.tokens > PART_MAX) {
     el.sizeNote.classList.add("warn");
     el.sizeNote.append("Fits as one file in chat apps with a million-token window. Some paid plans read less at once: ", splitLink("split it into parts"), " to use it there.");
@@ -2351,9 +2348,6 @@ function render({ included, skipped, fileCount }){
     el.sizeNote.textContent = "Fits in any major chat app.";
   }
 
-  // Splitting only does anything once the bundle is bigger than one part
-  el.outputRow.hidden = state.tokens <= PART_MAX;
-
   // One bundle, or a list of parts
   const parts = state.parts;
   el.copyBtn.hidden = !!parts;
@@ -2362,7 +2356,7 @@ function render({ included, skipped, fileCount }){
   el.dlBtn.classList.toggle("primary", !!parts);
   if (parts) {
     const avg = Math.round(parts.reduce((t, p) => t + p.tokens, 0) / parts.length);
-    el.partsTitle.textContent = `${parts.length} parts of about ${fmtTokens(avg)} tokens each`;
+    el.partsTitle.textContent = `${parts.length} parts, about ${fmtTokens(avg)} tokens each`;
     el.partsList.replaceChildren(...parts.map((p, i) => {
       const li = document.createElement("li");
       const name = document.createElement("span");
@@ -2390,7 +2384,7 @@ function render({ included, skipped, fileCount }){
     return li;
   }));
   el.skippedBlock.hidden = skipped.length === 0;
-  el.skippedSummary.textContent = `Skipped (${skipped.length})`;
+  el.skippedSummary.textContent = `Skipped files (${skipped.length})`;
 
   const out = parts ? parts[0].text : state.output;
   el.preview.textContent = out.length > PREVIEW_CHARS ? out.slice(0, PREVIEW_CHARS) : out;
@@ -2492,6 +2486,7 @@ function dirStats(){
 function refreshFilesPanel(){
   if (!model) return;
   const offCount = model.fileRels.filter(r => excluded.has(r)).length;
+  el.filesSummary.textContent = "Choose which files to include" + (offCount ? ` (${offCount.toLocaleString()} unticked)` : "");
   el.filesNote.replaceChildren();
   if (offCount) {
     el.filesNote.append(`${offCount.toLocaleString()} file${offCount === 1 ? "" : "s"} unticked${restoredCount ? " (remembered from last time)" : ""}. `);
@@ -2711,15 +2706,12 @@ el.dlBtn.addEventListener("click", async () => {
   el.dlBtn.disabled = false;
 });
 
-// One file or parts: a single visible choice next to the token count
-function setSplitMode(mode, focus){
+// One file or parts, offered by the size message when it matters
+function setSplitMode(mode){
   splitMode = mode === "parts" ? "parts" : "one";
-  el.modeBtns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === splitMode)));
   saveSettings();
-  if (focus) el.modeBtns.find(b => b.dataset.mode === splitMode).focus();
-  if (root) rebuild();
+  if (root) rebuild().then(() => el.sizeNote.querySelector(".link")?.focus());
 }
-el.modeBtns.forEach(b => b.addEventListener("click", () => setSplitMode(b.dataset.mode)));
 
 /* ----- Remembered settings and unticked files ----- */
 const STORE_KEY = "bundlefiles:v1";
@@ -2729,7 +2721,6 @@ function applySettings(v){
   el.outName.value = v.outName; el.maxFile.value = v.maxFile; el.maxTotal.value = v.maxTotal;
   el.format.value = FORMATS[v.format] ? v.format : "xml";
   splitMode = v.splitMode === "parts" ? "parts" : "one";
-  el.modeBtns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === splitMode)));
   el.useGitignore.checked = v.gitignore; el.skipNoise.checked = v.skipNoise; el.useOcr.checked = v.ocr;
 }
 function saveSettings(){

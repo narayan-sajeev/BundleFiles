@@ -12,14 +12,15 @@ Many LLM interfaces cap how many files you can attach in a single turn. The bund
 
 1. Open the [site](https://narayan-sajeev.github.io/BundleFiles/).
 2. Drag a folder onto the page, or click **Choose folder**.
-3. Check the size in tokens. If it's too big, untick files or folders you don't need, or switch **Output** to **Split into parts**.
-4. Click **Copy** and paste into a chat, or **Download** to attach the file.
+3. Click **Copy** and paste into a chat, or **Download** to attach the file.
+
+That's it for most folders. The page shows a one-line summary (files, size, and estimated tokens) and says whether chat apps can read the bundle at once. Everything else is tucked away until you need it: **Choose which files to include**, **Skipped files**, **Preview the bundle**, and **Settings**.
 
 Everything runs in your browser. Your files are never uploaded; the page only loads its code and fonts from the web.
 
 ### Choosing what goes in
 
-The **Files** panel lists everything in the folder with a checkbox. Untick a file or folder and the bundle rebuilds instantly without it, and it's also left out of the bundle's folder tree.
+Open **Choose which files to include** to see everything in the folder with a checkbox. Untick a file or folder and the bundle rebuilds instantly without it, and it's also left out of the bundle's folder tree. When files are unticked, the label says how many, so nothing is left out without you knowing.
 
 - **Folders** view shows the folder tree, with each folder's total size and token count.
 - **Largest** view lists files from biggest to smallest, with each file's share of the bundle, so you can spot what's taking up space.
@@ -41,7 +42,7 @@ So a bundle up to about 100K tokens works in any major chat app on a paid plan (
 
 ### One file or parts
 
-When a bundle is bigger than about 100k tokens, an **Output** switch appears under the token count: **One file** or **Split into parts**. The size note's **split it into parts** link flips the same switch. Smaller bundles don't show it, since they already fit in one part.
+When a bundle is bigger than about 100k tokens, the size message offers to **split it into parts**; once split, it offers to **keep it as one file**. Smaller bundles never mention splitting, since they already fit in one part.
 
 Part sizes are chosen automatically:
 
