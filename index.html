@@ -255,9 +255,6 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
 
 
 /* ----- Footer ----- */
-.site-foot{width:100%;max-width:800px;margin:0 auto;padding:0 24px 40px;color:var(--faint);font-size:.875rem}
-.site-foot a{color:var(--muted);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-.site-foot a:hover{color:var(--accent)}
 
 /* ----- Small screens and motion ----- */
 @media (max-width:640px){
@@ -391,10 +388,6 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
     </div>
   </section>
 </main>
-<footer class="site-foot">
-  <p>Free and open source. <a href="https://github.com/narayan-sajeev/BundleFiles">See the code on GitHub</a>.</p>
-</footer>
-
 <script>
 (() => {
 "use strict";
@@ -2101,9 +2094,9 @@ const FORMATS = {
     opener: (part, n) => `<folder_bundle root="${xmlAttr(root.name)}"${part ? ` part="${part}" of="${n}"` : ""}>\n` +
       (part ? `<note>This bundle is split into ${n} parts. This is part ${part}${part > 1 ? `; it continues from part ${part - 1}` : ""}${part < n ? `; part ${part + 1} follows` : ""}.</note>\n\n` : ""),
     tree: t => `<directory_structure>\n${t}\n</directory_structure>\n\n`,
-    file: (rel, content, sec, of) => `<file path="${xmlAttr(rel)}"${sec ? ` section="${sec}" of="${of}"` : ""}>\n${xmlBody(content)}\n<\/file>\n\n`,
+    file: (rel, content, sec, of) => `<file path="${xmlAttr(rel)}"${sec ? ` section="${sec}" of="${of}"` : ""}>\n${xmlBody(content)}\n</file>\n\n`,
     stopped: mb => `<note>Stopped here: the bundle reached its ${mb} MB size limit, so the remaining files aren’t included.</note>\n\n`,
-    closer: () => "<\/folder_bundle>\n"
+    closer: () => "</folder_bundle>\n"
   },
   plain: {
     opener: (part, n) => `FOLDER BUNDLE ROOT: ${root.name}${part ? ` (PART ${part} OF ${n})` : ""}\n${"=".repeat(80)}\n` +
@@ -2285,7 +2278,7 @@ async function build(){
   const maxTotalBytes = Math.floor(S.maxTotalMb * 1048576);
 
   const key = S.outName + "|" + S.gitignore;
-  if (!model || modelKey !== key) { model = buildModel(S.outName); modelKey = key; renderFilesPanel(); }
+  if (!model || modelKey !== key) { model = buildModel(S.outName); modelKey = key; renderFilesPanel(); refreshFilesPanel(); }   // ticks shown right away, even mid-read
 
   const treePart = fmt.tree(treeText(model));
   let total = utf8Length(fmt.opener(0, 0) + treePart + fmt.closer());
