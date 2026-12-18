@@ -62,7 +62,7 @@ While files are being read, a **Stop** button appears next to the progress messa
 
 **Output**
 
-- **File name**: name of the downloaded file (default `llm_bundle.txt`; must end in `.txt` or `.md`, otherwise `.txt` is added). Parts are named like `llm_bundle_part1of3.txt`.
+- **File name**: blank by default, which names the bundle after the folder (for example `BundleFiles_bundle.txt`), so attachments and downloads are easy to tell apart. Type a name to use your own; it must end in `.txt` or `.md`, otherwise `.txt` is added. Parts are named like `BundleFiles_bundle_part1of3.txt`.
 - **Format**: **XML tags** (default) wraps the tree in `<directory_structure>` and each file in `<file path="…">`, which LLMs parse most reliably. **Plain text markers** uses `===== FILE START: <path> =====` and `===== FILE END: <path> =====` lines instead.
 
 **Limits**

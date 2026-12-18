@@ -301,7 +301,7 @@ pre{margin:0;padding:16px 18px;font-size:.8125rem;line-height:1.6;white-space:pr
       <fieldset>
         <legend>Output</legend>
         <label class="field">File name
-          <input id="outName" type="text" value="llm_bundle.txt" spellcheck="false" autocomplete="off">
+          <input id="outName" type="text" value="" placeholder="Named after the folder" spellcheck="false" autocomplete="off">
         </label>
         <label class="field">Format
           <select id="format">
@@ -2189,7 +2189,7 @@ function splitIntoParts(fmt, treePart, blocks, stoppedNote, total){
   });
 }
 
-const DEFAULTS = { outName: "llm_bundle.txt", maxFile: "10", maxTotal: "50", format: "xml", splitMode: "one", gitignore: true, skipNoise: true, ocr: true };
+const DEFAULTS = { outName: "", maxFile: "10", maxTotal: "50", format: "xml", splitMode: "one", gitignore: true, skipNoise: true, ocr: true };
 let splitMode = "one";
 function getSettings(){
   const maxFile = parseFloat(el.maxFile.value);
@@ -2205,9 +2205,14 @@ function getSettings(){
     ocr: el.useOcr.checked
   };
 }
+// Blank means automatic: named after the folder, like "BundleFiles_bundle.txt"
+function autoName(){
+  const base = root ? root.name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 80) : "";
+  return (base || "llm") + "_bundle.txt";
+}
 function normalizeName(v){
   let n = (v || "").trim().replace(/[\\/:*?"<>|]+/g, "_");
-  if (!n) n = "llm_bundle.txt";
+  if (!n) n = autoName();
   if (!/\.(txt|md)$/i.test(n)) n += ".txt";
   return n;
 }
@@ -2429,6 +2434,7 @@ const FAST_MODE_INPUT = 15000, ONE_MILLION_SAFE = 900000;   // ~16K fast-mode in
 const PREVIEW_CHARS = 60000;
 function render({ included, skipped, fileCount }){
   el.result.hidden = false;
+  el.outName.placeholder = autoName();
   if (revealNext) {
     revealNext = false;
     el.result.classList.remove("reveal");
@@ -2839,7 +2845,8 @@ const STORE_KEY = "bundlefiles:v1";
 function readStore(){ try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } }
 function writeStore(s){ try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch { /* private mode or full */ } }
 function applySettings(v){
-  el.outName.value = v.outName; el.maxFile.value = v.maxFile; el.maxTotal.value = v.maxTotal;
+  el.outName.value = v.outName === "llm_bundle.txt" ? "" : v.outName;   // the old fixed default now means automatic
+  el.maxFile.value = v.maxFile; el.maxTotal.value = v.maxTotal;
   el.format.value = FORMATS[v.format] ? v.format : "xml";
   splitMode = v.splitMode === "parts" ? "parts" : "one";
   el.useGitignore.checked = v.gitignore; el.skipNoise.checked = v.skipNoise; el.useOcr.checked = v.ocr;
